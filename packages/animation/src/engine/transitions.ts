@@ -7,7 +7,8 @@ const both = (c: TransitionCtx, a: number) => { c.g.drawImage(c.prev, 0, 0); c.g
 const masked = (g: G, img: Canvas, shape: () => void) => saved(g, () => { shape(); g.clip(); g.drawImage(img, 0, 0); });
 export const fade = (sec = 0.5): T => ({ sec, draw: (c) => both(c, ease("smooth", c.p)) });
 export const dip = (key: string, sec = 0.7, sfx?: string): T => ({ sec, sfx, draw: ({ g, prev, next, p, theme }) => { g.drawImage(p < 0.5 ? prev : next, 0, 0); g.globalAlpha = 1 - Math.abs(p - 0.5) * 2; g.fillStyle = theme[key]!; g.fillRect(0, 0, W, H); } });
-export const flash = (key: string, sec = 0.22, sfx?: string): T => ({ sec, sfx, draw: ({ g, next, p, theme }) => { g.drawImage(next, 0, 0); g.globalAlpha = 1 - p; g.fillStyle = theme[key]!; g.fillRect(0, 0, W, H); } });
+/** One soft swell of light over the cut: a jolt, never a white-out. */
+export const flash = (key: string, sec = 0.36, sfx?: string): T => ({ sec, sfx, draw: ({ g, prev, next, p, theme }) => { g.drawImage(prev, 0, 0); g.globalAlpha = Math.min(1, p * 6); g.drawImage(next, 0, 0); g.globalAlpha = 0.3 * Math.min(1, p * 6) * (1 - p) ** 1.4; g.fillStyle = theme[key]!; g.fillRect(0, 0, W, H); } });
 export const iris = (key: string, sec = 0.8, sfx?: string): T => ({ sec, sfx, draw: ({ g, prev, next, p, theme, seed }) => {
   g.fillStyle = theme[key]!; g.fillRect(0, 0, W, H);
   const r = ease("in", Math.abs(p - 0.5) * 2) * 1150 + 1, img = p < 0.5 ? prev : next;
@@ -26,7 +27,8 @@ export const whip = (sec = 0.28, sfx = "whoosh"): T => ({ sec, sfx, draw: ({ g, 
   const e = ease("smooth", p), d = seed & 1 ? 1 : -1;
   for (let i = 0; i < 4; i++) { g.globalAlpha = 1 / (i + 1); const o = i * 34 * Math.sin(Math.PI * p); g.drawImage(prev, -d * e * W - d * o, 0); g.drawImage(next, d * (1 - e) * W - d * o, 0); }
 } });
-export const push = (sec = 0.45, sfx?: string): T => ({ sec, sfx, draw: ({ g, prev, next, p }) => { const e = ease("smooth", p); g.drawImage(prev, 0, -e * H); g.drawImage(next, 0, (1 - e) * H); } });
+/** Sideways, so nothing readable slides through the captions. */
+export const push = (sec = 0.45, sfx?: string): T => ({ sec, sfx, draw: ({ g, prev, next, p }) => { const e = ease("smooth", p); g.drawImage(prev, -e * W, 0); g.drawImage(next, (1 - e) * W, 0); } });
 /** The page is lifted and dropped away to show the next one. */
 export const pageDrop = (key: string, sec = 0.5, sfx?: string): T => ({ sec, sfx, draw: ({ g, prev, next, p, theme, seed }) => {
   g.drawImage(next, 0, 0); const e = ease("in", p);

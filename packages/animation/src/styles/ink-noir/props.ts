@@ -24,7 +24,7 @@ export const drawProp = (g: G, name: string, u: number, o: { b: number; th: Them
     return;
   }
   lit(g, box, { rim: o.rim, side: o.side, width: Math.max(1.6, Math.min(3.5, s * 0.9)) }, (q) => paint(q, 0));
-  if (o.label) saved(g, () => { g.translate(0, name === "sign" ? -73 * s : name === "gravestone" ? -58 * s : -45 * s); const f = fit(g, "Gotisch", o.label!, 74 * s, 34 * s, 30 * s, 10); g.fillStyle = tone(th, name === "gravestone" ? 0.05 : 0.95); g.textAlign = "center"; f.lines.forEach((l, i) => g.fillText(l, 0, (i - (f.lines.length - 1) / 2) * f.lh + f.size * 0.33)); });
+  if (o.label) saved(g, () => { g.translate(0, name === "sign" ? -73 * s : name === "gravestone" ? -58 * s : -45 * s); const f = fit(g, "Gotisch", o.label!, Math.min(74 * s, 780), 34 * s, 30 * s, 10); g.fillStyle = tone(th, name === "gravestone" ? 0.05 : 0.95); g.textAlign = "center"; f.lines.forEach((l, i) => g.fillText(l, 0, (i - (f.lines.length - 1) / 2) * f.lh + f.size * 0.33)); });
 };
 export interface SketchStroke { lines: P[][]; fill: string | null; line: string | null; width: number }
 /** Free-hand drawing supplied by the writer as path data in a 100x100 box. */

@@ -10,7 +10,11 @@ import { parseExpr } from "../src/engine/expr.ts";
 import { parseTex } from "../src/engine/tex.ts";
 import { walkCues, parseCue } from "../src/engine/cues.ts";
 import { STYLES } from "../src/styles/index.ts";
+import { canvas, loadFonts } from "../src/engine/canvas.ts";
+import { buildShots, Painter, themeFor } from "../src/engine/frames.ts";
+import { estimateNarration } from "../src/engine/layout.ts";
 import { DEMOS } from "./demos.ts";
+import { flashesPerSecond } from "./flashes.ts";
 import { fakeNarration, script } from "./fixture.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "pan-anim-"));
@@ -63,7 +67,7 @@ test("params cannot run code or reach files, and cannot be huge", () => {
   assert.throws(() => parseTex("\\input{/etc/passwd}")); assert.ok(Math.abs(parseExpr("2x^2 - sin(pi/2)")(3) - 17) < 1e-9); assert.equal(parseExpr("-x^2")(3), -9);
   const go = (p: Record<string, unknown>) => validateScript("stick-deadpan", script([["Hi", "stage", p]])).length;
   assert.ok(go({ sketches: [{ strokes: [{ d: "M0 0 " + "L1 1 ".repeat(5000) }] }] })); assert.ok(go({ labels: Array(500).fill({ text: "a" }) })); assert.ok(go({ setting: "../../etc" }));
-  assert.equal(go({ actors: [{ kind: "figure", x: 1e9, scale: -5 }] }), 0, "numbers out of range are clamped");
+  assert.equal(go({ actors: [{ kind: "figure", y: 60, scale: -5 }], drift: "none", labels: [{ text: "a", x: 1e9 }] }), 0, "numbers out of range are clamped");
 });
 
 const boxes = (file: string) => { const fd = openSync(file, "r"), out: string[] = [], size = statSync(file).size, h = Buffer.alloc(16); for (let p = 0; p < size;) { readSync(fd, h, 0, 16, p); let n = h.readUInt32BE(0); if (n === 1) n = Number(h.readBigUInt64BE(8)); out.push(h.toString("latin1", 4, 8)); if (n < 8) break; p += n; } closeSync(fd); return out; };
@@ -87,4 +91,31 @@ test("leaving an optional value out leaves it out", () => {
   const parse = (style: string, id: string, p: unknown) => STYLES.find((s) => s.id === style)!.scenes.find((s) => s.id === id)!.schema.parse(p) as any;
   assert.equal(parse("chalk-vector", "question", { question: "Why?", options: ["1", "2"] }).answer, undefined);
   assert.equal(parse("stick-deadpan", "stage", { labels: [{ text: "a" }] }).labels[0].toX, undefined);
+});
+
+test("things the viewer could not see or read are reported with a way out", () => {
+  const say = "The door opened slowly and somebody walked in.", look = (style: string, params: Record<string, unknown>) => validateScript(style, script([[say, "stage", params]])).join("\n");
+  const plank = { type: "rect", center: [0, 0], w: 6, h: 6 };
+  assert.match(look("chalk-vector", { fit: "none", objects: [plank, { type: "text", at: [0, -7], text: "too low" }] }), /too low.*under the captions.*fit/s);
+  assert.match(look("chalk-vector", { objects: [plank, { type: "text", at: [0, 0], text: "one thing" }, { type: "text", at: [0, 0.1], text: "another" }] }), /on top of each other.*units/s);
+  assert.match(look("chalk-vector", { objects: [plank, { type: "text", at: [-2, 2.6], text: "far corner" }], steps: [{ at: 0.05, do: "camera", x: 2, y: -2, zoom: 4, dur: 0.3 }] }), /far corner.*zoom/s);
+  assert.equal(look("chalk-vector", { objects: [plank, { type: "text", at: [0, 0], text: "on a plank" }] }), "", "writing on a shape is fine");
+  for (const style of ["ink-noir", "stick-deadpan"]) {
+    const who = style === "ink-noir" ? "person" : "figure";
+    assert.match(look(style, { actors: [{ kind: who, id: "ann", x: 135 }] }), /ann.*never in the picture.*x/s);
+    assert.match(look(style, { props: [{ prop: "sign", x: 50, label: "KEEP OUT" }], actors: [{ kind: who, id: "ann", x: 50, scale: 1.3 }] }), /KEEP OUT.*hidden behind.*ann/s);
+    assert.equal(look(style, { props: [{ prop: "house", x: 66, scale: 1.4, label: "FREIGHT" }], camera: [{ at: 0, x: 56, y: 40, zoom: 1.3 }] }), "", "the camera makes room for a sign");
+  }
+});
+test("no style flashes more than three times a second, however it is asked", { timeout: 240_000 }, async () => {
+  loadFonts();
+  const strobe = async (hz: number) => { const c = canvas(1080, 1920); return (await flashesPerSecond({ frame: (t: number) => { c.g.fillStyle = Math.floor(t * hz * 2 + 1e-6) % 2 ? "#fff" : "#000"; c.g.fillRect(0, 0, 1080, 1920); return c.c; } }, 0, 2)).worst; };
+  assert.ok(await strobe(5) > 3 && await strobe(2) <= 3, "the meter works");
+  const quick = "It struck now.", storm = [0.1, 0.2, 0.3, 0.45, 0.6], tare = { name: "The Tare" };
+  const worst: Record<string, [string, string, Record<string, unknown>][]> = {
+    "ink-noir": [[quick, "stage", { place: "shore", lightning: storm }], [quick, "stat-change", { creature: tare, bars: [{ label: "Patience", from: 95, to: 0, at: 0.5 }], reaction: "lights-out", transition: "smash" }], [quick, "stage", { place: "snowfield", lightning: storm, transition: "smash" }], [quick, "title", { text: "No", transition: "smash" }], [quick, "stage", { place: "shore", lightning: storm, transition: "blackout" }]],
+    "chalk-vector": ["wipe", "whip", "push", "wipe", "whip"].map((transition, i) => [quick, i % 2 ? "title" : "stage", { ...(i % 2 ? { text: "No" } : { objects: [{ type: "rect", center: [0, 0], w: 6, h: 6, fill: "yellow" }] }), transition }]),
+    "stick-deadpan": ["page", "whip", "iris", "push", "whip"].map((transition, i) => [quick, "stage", { setting: i % 2 ? "sea" : "blank", transition }]),
+  };
+  for (const st of STYLES) { const s = script(worst[st.id]!), n = estimateNarration(s), f = await flashesPerSecond(new Painter(st, buildShots(st, s, n, "x"), themeFor(st, {}), 1), 0, n.durationSec); assert.ok(f.worst <= 3, `${st.id}: ${f.worst} flashes in a second`); }
 });

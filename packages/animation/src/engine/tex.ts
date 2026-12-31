@@ -61,9 +61,10 @@ export const layTex = (g: G, src: string | N, size: number, color = "chalk"): La
 export const drawGlyph = (g: G, q: Glyph, x: number, y: number, color: string, p: number) => {
   if (p <= 0) return;
   saved(g, () => {
-    if (q.rule) { g.strokeStyle = g.fillStyle = color; if ("pts" in q.rule) { g.lineWidth = q.size * 0.055; g.lineJoin = "round"; const L = q.rule.pts.slice(1).reduce((s, v, i) => s + Math.hypot(v[0] - (q.rule as any).pts[i][0], v[1] - (q.rule as any).pts[i][1]), 0); if (p < 1) g.setLineDash([L * p, L]); g.beginPath(); q.rule.pts.forEach(([a, b], i) => (i ? g.lineTo(x + a, y + b) : g.moveTo(x + a, y + b))); g.stroke(); } else g.fillRect(x, y - q.rule.h / 2, q.rule.w * p, q.rule.h); return; }
+    if (q.rule) { g.strokeStyle = g.fillStyle = color; if ("pts" in q.rule) { g.lineWidth = q.size * 0.07; g.lineJoin = "round"; const L = q.rule.pts.slice(1).reduce((s, v, i) => s + Math.hypot(v[0] - (q.rule as any).pts[i][0], v[1] - (q.rule as any).pts[i][1]), 0); if (p < 1) g.setLineDash([L * p, L]); g.beginPath(); q.rule.pts.forEach(([a, b], i) => (i ? g.lineTo(x + a, y + b) : g.moveTo(x + a, y + b))); g.stroke(); } else g.fillRect(x, y - q.rule.h / 2, q.rule.w * p, q.rule.h); return; }
     g.font = font(q.f, q.size);
     if (p < 1) { const L = q.size * 3.2; g.strokeStyle = color; g.lineWidth = Math.max(1.6, q.size * 0.03); g.setLineDash([L * clamp(p * 1.3), L * 2]); g.strokeText(q.s, x, y); g.globalAlpha *= clamp(p * 2 - 1); }
     g.fillStyle = color; g.fillText(q.s, x, y);
+    if (p >= 1) { g.strokeStyle = color; g.lineJoin = "round"; g.lineWidth = q.size * 0.022; g.strokeText(q.s, x, y); } // thin maths faces need weight on a phone
   });
 };

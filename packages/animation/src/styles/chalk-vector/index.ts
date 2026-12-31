@@ -27,7 +27,7 @@ const music = (c: MusicCtx): [Float32Array, Float32Array] => {
 export const chalkVector: StyleDef = {
   id: "chalk-vector", name: "Chalk Vector",
   description: "Visual maths on a dark board: exact geometry drawn in clean chalk lines, graphs, morphing shapes, cut-and-slide proofs and equations written symbol by symbol.",
-  theme: { board: "#17332f", chalk: "#f3efe0", yellow: "#ffd25e", coral: "#ff7a5c", blue: "#7cc6f2", green: "#9bdc7a", pink: "#f59ac1" },
+  theme: { board: "#113b34", chalk: "#fbf6e6", yellow: "#ffd029", coral: "#ff6242", blue: "#45b8ff", green: "#7be34a", pink: "#ff7dbb" },
   themeHelp: "board, chalk, yellow, coral, blue, green, pink",
   guide: `## Directing this style
 - The picture does the proving. One idea per shot, and something must be changing while it is explained: never talk over a finished diagram.
@@ -37,7 +37,12 @@ export const chalkVector: StyleDef = {
 - Say it in plain words in the narration; put at most a few symbols on screen. Check every number and every coordinate: shapes are drawn exactly as given, so a wrong length is a wrong proof.
 - Maths strings use a LaTeX subset: ^ _ \\frac \\sqrt \\sum \\int \\lim \\binom \\pi Greek \\times \\cdot \\pm \\le \\ge \\ne \\approx \\infty \\to \\Rightarrow \\ldots \\text{...} \\color{name}{...}. Remember to double the backslashes in JSON.
 - fn accepts x, k, numbers, + - * / ^, sin cos tan exp ln log sqrt abs floor pi e.
-- Keep labels at least 0.6 units from other things, inside x -4.6..4.4 and y -5..5.
+- Framing is automatic: \`stage\` scales and centres whatever is on the board to fill the space above the captions, and follows as things appear, so choose units that suit the maths and never shrink a drawing to make it fit. \`fit: "none"\` turns this off (then stay inside x -4.6..4.4, y -4..5).
+- A camera step zooms relative to that framing (1 = everything fits, 2 = twice as close) and is held to the drawing: it cannot end on empty board or push the subject under the captions. Labels away from the target can still leave the frame, so fade them first.
+- Writing is always on top of shapes, with a clear edge, so a label may sit on the thing it names. Keep it 0.6 units or more from other writing; use size 0.5 or more.
+- Curves given as points need \`smooth: true\`. For a circle seen at an angle use \`circle\` with \`squash\` (0.3 = seen from low down).
+- The strip below the captions looks after itself: margin sketches and results already found. Finished equation lines climb the board, and \`equation\` keeps the previous shot's picture above it.
+- No shot should be one lone still shape: build it, label it, cut it, or compare it.
 - Moods drive the music: curious, building (rhythm grows), aha (opens up; save it for the moment it clicks), puzzled, calm, silence.`,
   scenes, moods: MOODS, music, overlay: toothOverlay,
   captions: { font: "BricX", size: 76, color: (t) => t.chalk!, active: (t) => t.board!, edge: (t) => t.board!, box: (t) => t.yellow! },

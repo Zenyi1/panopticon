@@ -40,6 +40,10 @@ export const buildShots = (style: StyleDef, script: Script, narration: Narration
   });
 };
 
+export const contextOf = (shots: Shot[], shot: Shot, theme: Theme, videoSeed: number, t: number, memo: SceneCtx<any>["memo"]): Omit<SceneCtx<any>, "g"> & { template: string } => ({
+  t, dur: shot.dur, params: shot.params, seed: shot.seed, theme, words: shot.words, narration: shot.narration, cue: shot.cue, memo, template: shot.scene.id, index: shot.index, videoSeed,
+  prior: (back) => { const q = back > 0 ? shots[shot.index - back] : undefined; return q && contextOf(shots, q, theme, videoSeed, q.dur, (_k, make) => make()); },
+});
 /** Draws any frame of a video. Holds caches for the current and previous shot only. */
 export class Painter {
   private a = canvas(W, H); private b = canvas(W, H); private out = canvas(W, H);
@@ -52,7 +56,7 @@ export class Painter {
     const memo = <T>(key: string, make: () => T): T => { if (!m!.has(key)) m!.set(key, make()); return m!.get(key) as T; };
     const g = target.g;
     g.reset?.();
-    saved(g, () => shot.scene.draw({ g, t: clamp(t, 0, shot.dur), dur: shot.dur, params: shot.params, seed: shot.seed, theme: this.theme, words: shot.words, narration: shot.narration, cue: shot.cue, memo }));
+    saved(g, () => shot.scene.draw({ g, ...contextOf(this.shots, shot, this.theme, this.seed, clamp(t, 0, shot.dur), memo) }));
   }
   frame(time: number, captions = true): Canvas {
     const shot = this.shots.find((s) => time < s.end) ?? this.shots[this.shots.length - 1]!, t = time - shot.start;

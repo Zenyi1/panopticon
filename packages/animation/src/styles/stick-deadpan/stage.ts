@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { actAt, actionTimes, camAt, cameraParams, FEELS, itemBase, lens, MARGIN, type ItemState } from "../../engine/acting.ts";
+import { actAt, actionTimes, camAt, cameraParams, checkStage, FEELS, itemBase, keepReadable, lens, MARGIN, project, type ItemState, type Readable } from "../../engine/acting.ts";
 import { canvas, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
 import { ease, hash, ramp, rng, type P } from "../../engine/math.ts";
 import { ellipse, parseSvgPath, spline } from "../../engine/paths.ts";
@@ -52,12 +52,21 @@ const Label = named("Label", z.strictObject({ text: text(60), at: at.default(0),
 export const stageSchema = { setting: one(SETTINGS, "blank"), actors: list(Actor, 10), props: list(Prop, 14), sketches: list(Sketch, 8), labels: list(Label, 8), ...cameraParams };
 const Stage = z.object(stageSchema); type SP = z.output<typeof Stage>; type Any = SP["actors"][number] | SP["props"][number] | SP["sketches"][number];
 
+const hOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === "crowd" ? 0.42 : it.body === "tall" ? 1.18 : it.body === "tiny" ? 0.7 : 1) * PERSON : "prop" in it ? propOf(it.prop).size * PERSON : (it.size / 100) * W) * s.scale;
+const depth = { back: 0.88, mid: 1, front: 1.15 };
+/** Where everything stands at a moment, and a camera that keeps lettering whole. */
+const blocking = (c: SceneCtx<SP & Record<string, unknown>>, t: number) => {
+  const p = c.params, cue = (a: any) => c.cue(a), items: Any[] = [...p.sketches, ...p.props, ...p.actors];
+  const st = items.map((it, i) => actAt({ ...it, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "standing" in it ? it.standing : 0 }, step(t) + 0.04, cue, hash(c.seed, i)));
+  const find = (id: string) => { const i = items.findIndex((x) => x.id === id); return i < 0 ? null : st[i]!; }, readable: Readable[] = [], actors: Readable[] = [];
+  items.forEach((it, i) => { const q = st[i]!, h = hOf(it, q), base = { x: X(q.x), depth: depth[it.layer], alpha: q.alpha * (1 - q.clip) }; if ("prop" in it && it.label) { const z = Math.min(60, h * 0.24); readable.push({ ...base, y: Y(q.y) - h * (it.prop === "sign" ? 0.72 : 0.48), w: Math.min(Math.max(120, h * 0.86), it.label.length * z * 0.58), h: z * 1.3, name: `the label "${it.label}" on ${it.prop}` }); } else if ("kind" in it && it.kind === "figure") actors.push({ ...base, y: Y(q.y) - h / 2, w: h * 0.34, h, name: `figure "${it.id ?? it.name ?? i + 1}"` }); });
+  return { items, st, find, readable, actors, cam: keepReadable(camAt(p.camera, p.drift ?? "none", t, c.dur, cue, c.seed, find), readable) };
+};
+export const checkStick = (c: SceneCtx<SP & Record<string, unknown>>): string[] => checkStage((t) => blocking(c, t), c.dur);
 export const drawStage = (c: SceneCtx<SP & Record<string, unknown>>) => {
-  const { g, params: p, theme: th, seed } = c, t = c.t, tt = step(t), b = wob(t), cue = (a: any) => c.cue(a), items: Any[] = [...p.sketches, ...p.props, ...p.actors];
-  const st = items.map((it, i) => actAt({ ...it, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "standing" in it ? it.standing : 0 }, tt + 0.04, cue, hash(seed, i))), find = (id: string) => { const i = items.findIndex((x) => x.id === id); return i < 0 ? null : st[i]!; };
-  const cam = camAt(p.camera, p.drift ?? "none", t, c.dur, cue, seed, find), hOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === "crowd" ? 0.42 : it.body === "tall" ? 1.18 : it.body === "tiny" ? 0.7 : 1) * PERSON : "prop" in it ? propOf(it.prop).size * PERSON : (it.size / 100) * W) * s.scale;
+  const { g, params: p, theme: th, seed } = c, t = c.t, tt = step(t), b = wob(t), { items, st, find, cam } = blocking(c, t);
   setting(c, p.setting, (q) => lens(q, cam, 0.75, t, seed));
-  const L = { back: 0, mid: 1, front: 2 }, depth = { back: 0.88, mid: 1, front: 1.15 }, order = items.map((_, i) => i).sort((a, q) => L[items[a]!.layer] - L[items[q]!.layer] || st[a]!.y - st[q]!.y);
+  const L = { back: 0, mid: 1, front: 2 }, order = items.map((_, i) => i).sort((a, q) => L[items[a]!.layer] - L[items[q]!.layer] || st[a]!.y - st[q]!.y);
   for (const i of order) {
     const it = items[i]!, s = st[i]!, h = hOf(it, s); if (s.alpha <= 0.02) continue;
     saved(g, () => {
@@ -69,7 +78,7 @@ export const drawStage = (c: SceneCtx<SP & Record<string, unknown>>) => {
       else { saved(g, () => { g.scale(s.flip, 1); drawFigure(g, it as any, s, PERSON * s.scale, { t: tt, b, th, seed: seedOf(it as any, 1), talk: !!s.say }); }); if (it.name) write(g, it.name, 0, 44, { size: 46, max: 330, lines: 1, th }); }
     });
   }
-  for (const i of order) { const s = st[i]!; if (!s.say) continue; saved(g, () => { lens(g, cam, 1, t, seed); bubble(g, s.say!.text, [X(s.x) + s.flip * 20, Y(s.y) - hOf(items[i]!, s) * 1.0], s.say!.p > 0 ? 1 : 0, th, b, i); }); }
+  for (const i of order) { const s = st[i]!; if (!s.say) continue; const [bx, by] = project(cam, 1, X(s.x) + s.flip * 20, Y(s.y) - hOf(items[i]!, s)); bubble(g, s.say.text, [Math.min(W - 160, Math.max(120, bx)), Math.max(330, by)], s.say.p > 0 ? 1 : 0, th, b, i); }
   p.labels.forEach((l, i) => {
     const s = c.cue(l.at), e = l.until === undefined ? c.dur + 9 : c.cue(l.until); if (t < s || t > e) return; const sz = Y(l.size), who = l.to ? find(l.to) : null, x = X(l.x), y = Y(l.y);
     const tip: P | null = who ? [X(who.x), Y(who.y) - hOf(items.find((q) => q.id === l.to)!, who) * 0.62] : l.toX !== undefined || l.toY !== undefined ? [X(l.toX ?? l.x), Y(l.toY ?? l.y)] : null, m = write(g, l.text, x, y, { size: sz, max: Math.min(x - 40, W - 70 - x) * 2, lines: 3, color: col(th, l.colour), th, p: ramp(t, s, Math.min(0.5, l.text.length * 0.03)) });

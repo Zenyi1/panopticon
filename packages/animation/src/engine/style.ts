@@ -14,16 +14,21 @@ export interface SceneCtx<P> {
   cue(at: At | undefined, fallback?: number): number;
   /** Compute once per shot (layouts, cached layers). */
   memo<T>(key: string, make: () => T): T;
+  /** place of the shot in the video, and a seed all its shots share */ index: number; videoSeed: number;
+  /** The shot `back` places earlier (1 = the one before), for results and framing that carry over. */
+  prior(back: number): (Omit<SceneCtx<any>, "g"> & { template: string }) | undefined;
 }
 export type SoundCtx<P> = Pick<SceneCtx<P>, "params" | "dur" | "seed" | "cue">;
 export interface SceneDef<P = any> {
   id: string; summary: string; schema: z.ZodType<P>;
   examples: Record<string, unknown>[];
   draw(c: SceneCtx<P>): void;
+  /** Things on screen the viewer would not be able to see or read, in words the script writer can act on. */
+  check?(c: SceneCtx<P>): string[];
   /** Sounds that belong to what is drawn, timed with it. */
   sounds?(c: SoundCtx<P>): Sfx[];
 }
-export const scene = <S extends z.ZodType>(d: { id: string; summary: string; schema: S; examples: Record<string, unknown>[]; draw(c: SceneCtx<z.output<S>>): void; sounds?(c: SoundCtx<z.output<S>>): Sfx[] }): SceneDef => d as unknown as SceneDef;
+export const scene = <S extends z.ZodType>(d: { id: string; summary: string; schema: S; examples: Record<string, unknown>[]; draw(c: SceneCtx<z.output<S>>): void; check?(c: SceneCtx<z.output<S>>): string[]; sounds?(c: SoundCtx<z.output<S>>): Sfx[] }): SceneDef => d as unknown as SceneDef;
 
 export interface CaptionLook {
   font: string; size: number; upper?: boolean;

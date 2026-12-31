@@ -75,7 +75,7 @@ export const stillCanvas = (style: StyleDef, scene: SceneSpec, theme: Theme, see
   loadFonts();
   const { scene: def, params } = sceneOf(style, scene), out = canvas(W, H), th = themeFor(style, theme), memo = new Map<string, unknown>();
   out.g.save();
-  def.draw({ g: out.g, t: Math.max(0, Math.min(1, t)) * dur, dur, params, seed: hash(seed), theme: th, words: [], narration: "", cue: cueResolver(dur, [], "", params), memo: (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k) as any; } });
+  def.draw({ g: out.g, t: Math.max(0, Math.min(1, t)) * dur, dur, params, seed: hash(seed), theme: th, words: [], narration: "", cue: cueResolver(dur, [], "", params), index: 2, videoSeed: hash(seed), prior: () => undefined, memo: (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k) as any; } });
   out.g.restore();
   style.overlay(out.g, t * dur, th, hash(seed));
   return out.c;

@@ -107,7 +107,9 @@ export const drawLight = (c: SceneCtx<any>, l: LightSpec, px: number, py: number
   const { g, t, theme: th, seed } = c;
   const dark = { ambient: 0, moon: 0.22, lamp: 0.62, candle: 0.78, fire: 0.68, torch: 0.86, doorway: 0.74, lightning: 0.8, "eyes-only": 0.93 }[l.kind] * l.strength;
   const fl = l.kind === "candle" || l.kind === "fire" ? 1 + noise(t * 7, seed) * 0.07 + noise(t * 17, seed) * 0.03 : l.kind === "lamp" ? (noise(t * 3.1, seed) > 0.86 ? 0.8 : 1) : 1, q = { ambient: 1500, moon: 1300, lamp: 760, candle: 560, fire: 760, torch: 900, doorway: 820, lightning: 700, "eyes-only": 260 }[l.kind] * l.radius * fl * (0.6 + 0.4 * zoom);
-  const flash = strikes.reduce((m, s) => { const d = t - s; return d < 0 ? m : Math.max(m, d < 0.07 ? 1 : d < 0.13 ? 0.25 : d < 0.22 ? 0.85 : Math.exp(-(d - 0.22) * 4) * 0.7); }, 0);
+  // one swell per strike, and strikes at least 0.5 s apart: well under three flashes a second
+  const kept: number[] = []; for (const s of [...strikes].sort((a, b) => a - b)) if (!kept.length || s - kept[kept.length - 1]! >= 0.5) kept.push(s);
+  const flash = kept.reduce((m, s) => { const d = t - s; return d < 0 ? m : Math.max(m, 0.85 * Math.min(1, d / 0.1) * Math.exp(-Math.max(0, d - 0.1) * 3.2)); }, 0);
   const warm = ["lamp", "candle", "fire", "torch", "doorway"].includes(l.kind), K = 4, s = c.memo("dark", () => canvas(W / K, H / K)), d = s.g;
   d.save(); d.setTransform(1, 0, 0, 1, 0, 0); d.globalCompositeOperation = "source-over"; d.clearRect(0, 0, W / K, H / K); d.fillStyle = alpha(tone(th, 0), dark * (1 - flash)); d.fillRect(0, 0, W / K, H / K);
   d.scale(1 / K, 1 / K); d.globalCompositeOperation = "destination-out";

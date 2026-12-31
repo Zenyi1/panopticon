@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { FEELS, itemBase, lens, type Cam } from "../../engine/acting.ts";
 import { canvas, fit, font, saved, trace, wrap, X, Y, H, W, type G } from "../../engine/canvas.ts";
-import { alpha, clamp, ease, hash, lerp, noise, ramp, rng, TAU, type P } from "../../engine/math.ts";
+import { alpha, clamp, ease, hash, lerp, mix, noise, ramp, rng, TAU, type P } from "../../engine/math.ts";
 import { ellipse, partial, rect, spline } from "../../engine/paths.ts";
 import { POSES } from "../../engine/rig.ts";
 import { PROPS } from "../../engine/props.ts";
@@ -11,9 +11,10 @@ import { SFX } from "../../audio/sfx.ts";
 import { CreatureSchema, HEADS, drawCreature, drawHead, resolve, type Creature } from "./creature.ts";
 import { blob, boil, brush, hatch, tick, tone, wash } from "./pen.ts";
 import { drawFace, drawPerson, personLook, type PersonLook } from "./person.ts";
+import { drawForeground } from "./foreground.ts";
 import { drawLight, drawPlace, drawWeather, PLACES, TIMES, WEATHER } from "./places.ts";
 import { drawProp } from "./props.ts";
-import { drawStage, stageSchema, stageSounds, PERSON } from "./stage.ts";
+import { checkInk, drawStage, stageSchema, stageSounds, PERSON } from "./stage.ts";
 
 export const MOODS = ["uneasy", "calm", "dread", "panic", "sorrow", "silence"] as const;
 export const TRANSITIONS = ["cut", "bleed", "fade", "blackout", "iris", "smash"] as const;
@@ -39,7 +40,7 @@ const roulette = scene({
   draw(c) {
     const { g, t, params: p, theme: th, seed } = c, b = boil(t), n = p.entries.length, k = p.entries.findIndex((e) => e.name.toLowerCase() === p.landOn.toLowerCase()), tl = Math.max(0.6, c.cue(p.landAt)), won = ramp(t, tl, 0.5), slice = TAU / n;
     drawPlace(c, { ...still, zoom: 1.05 + t * 0.006 }, p.place, "night", hash(p.place, seed), "behind");
-    g.fillStyle = alpha(tone(th, 0), 0.5); g.fillRect(0, 0, W, H);
+    g.fillStyle = alpha(tone(th, 0), 0.42); g.fillRect(0, 0, W, H); drawForeground(c);
     const u = clamp(t / tl), spin = (1 - (1 - u) ** 3) * p.turns * TAU + slice * 0.32 * (u >= 1 ? Math.exp(-(t - tl) * 6) * Math.cos((t - tl) * 14) * 0.35 : 0), rot = -Math.PI / 2 - (k + 0.5) * slice - p.turns * TAU + spin;
     const R = p.heading ? 405 : 430, cx = W * 0.49, cy = H * (p.heading ? 0.362 : 0.345), ring = { carnival: 0.3, clock: 0.6, bone: 0.84, well: 0.34, tarot: 0.12 }[p.wheel], faces = c.memo("faces", () => { // the winner looks as it will later; the others must not look alike
       const isLand = (n: string) => n.toLowerCase() === p.landOn.toLowerCase(), used = new Set<string>(p.entries.filter((e) => isLand(e.name) || e.head).map((e) => resolve(e).head)), spare = HEADS.filter((h) => h !== "none" && !used.has(h)); let k = hash(seed) % 11;
@@ -52,7 +53,7 @@ const roulette = scene({
       blob(g, ellipse(0, 0, R + 34, R + 34, 60), { fill: tone(th, ring), seed: seed + 1, b });
       for (let i = 0; i < 24; i++) { // the rim tells the wheels apart
         const a = (i / 24) * TAU + (p.wheel === "clock" ? 0 : rot), x = Math.cos(a), y = Math.sin(a), q = R + 17;
-        if (p.wheel === "carnival") { const on = (i + Math.floor(t * 7)) % 3 === 0 || won >= 1 && Math.floor(t * 5) % 2 === 0; blob(g, ellipse(x * q, y * q, 11, 11, 12), { fill: on ? th.lamp! : tone(th, 0.5), seed: i, b, rough: 0.5 }); }
+        if (p.wheel === "carnival") { const on = (i + Math.floor(t * 6)) % 3 === 0 || won >= 1; blob(g, ellipse(x * q, y * q, 11, 11, 12), { fill: on ? th.lamp! : tone(th, 0.5), seed: i, b, rough: 0.5 }); }
         else if (p.wheel === "clock") brush(g, [[x * (q - 14), y * (q - 14)], [x * (q + 12), y * (q + 12)]], { w: i % 6 ? 6 : 15, color: tone(th, 0.03), seed: i, b, from: 1, to: 1 });
         else if (p.wheel === "bone") brush(g, [[x * (R + 6), y * (R + 6)], [Math.cos(a + 0.03) * (R + 88), Math.sin(a + 0.03) * (R + 88)]], { w: 26, color: tone(th, 0.84), seed: i, b, from: 1, to: 0.05 });
         else if (p.wheel === "well") blob(g, [[x * (R + 4) - y * 48, y * (R + 4) + x * 48], [x * (R + 62) - y * 54, y * (R + 62) + x * 54], [x * (R + 62) + y * 54, y * (R + 62) - x * 54], [x * (R + 4) + y * 48, y * (R + 4) - x * 48]], { fill: tone(th, 0.2 + (i % 3) * 0.07), seed: i, b });
@@ -125,11 +126,12 @@ const reveal = scene({
     const room = floor - H * (p.epithet ? 0.205 : 0.165), hh = Math.min(room / (cr.crown === "antlers" || cr.crown === "halo" ? 1.22 : 1.08), wide ? W * 0.8 : cr.body === "blob" || cr.body === "rooted" ? W * 0.85 : W * 1.4), rage = clamp(p.rage + (big ? 0.25 * ease("smooth", ramp(t, c.dur * 0.6, 0.6)) : 0));
     saved(g, () => {
       g.beginPath(); g.rect(0, 0, W, nb && !big ? floor + 12 : H); g.clip(); g.translate(W * 0.47, floor);
-      if (p.enter === "rise") g.translate(0, (1 - e) * hh); else if (p.enter === "step-in") g.translate((1 - e) * W * 0.8, 0); else if (p.enter === "unfold") g.scale(0.3 + 0.7 * e, e); else g.globalAlpha = t < 0.12 ? 0 : t < 0.2 ? 1 : t < 0.3 ? 0.1 : 1;
+      if (p.enter === "rise") g.translate(0, (1 - e) * hh); else if (p.enter === "step-in") g.translate((1 - e) * W * 0.8, 0); else if (p.enter === "unfold") g.scale(0.3 + 0.7 * e, e); else g.globalAlpha = ramp(t, 0.1, 0.22);
       drawCreature(g, cr, hh, mood(c, rage), { side: 1, color: paper ? tone(th, 0.4) : tone(th, 0.94) });
     });
-    if (big && nb) { const gr = g.createLinearGradient(0, barTop - 200, 0, barTop + 60); gr.addColorStop(0, alpha(tone(th, 0), 0)); gr.addColorStop(1, alpha(tone(th, 0), 0.9)); g.fillStyle = gr; g.fillRect(0, barTop - 200, W, H); }
-    const nm = ramp(t, 0.35, 0.4), nc = paper ? tone(th, 0.03) : tone(th, 1); if (nm > 0) saved(g, () => { g.globalAlpha = nm; label(g, th, cr.name, W * 0.48, nameY - (1 - nm) * 30, { size: 124, max: 830, color: nc, edge: !paper }); if (p.epithet) label(g, th, p.epithet, W * 0.48, nameY + 92, { size: p.epithet.length > 34 ? 44 : 56, max: 860, font: "GrenzeM", color: paper ? tone(th, 0.25) : tone(th, 0.86), edge: !paper, lines: 1 }); });
+    if (big && nb) { const gr = g.createLinearGradient(0, barTop - 200, 0, barTop + 60); gr.addColorStop(0, alpha(tone(th, 0), 0)); gr.addColorStop(1, alpha(tone(th, 0), 0.86)); g.fillStyle = gr; g.fillRect(0, barTop - 200, W, H); }
+    drawForeground(c);
+    const nm = ramp(t, 0.35, 0.4), nc = paper ? tone(th, 0.03) : tone(th, 1); if (nm > 0) saved(g, () => { g.globalAlpha = nm; label(g, th, cr.name, W * 0.48, nameY - (1 - nm) * 30, { size: 124, max: 830, color: nc, edge: !paper }); if (p.epithet) label(g, th, p.epithet, W * 0.48, nameY + 92, { size: p.epithet.length > 34 ? 60 : 68, max: 900, font: "GrenzeM", color: paper ? tone(th, 0.25) : tone(th, 0.86), edge: !paper, lines: 1 }); });
     if (nb && paper) { g.fillStyle = alpha(tone(th, 0.03), 0.93); blob(g, [[W * 0.085, barTop - 26], [W * 0.895, barTop - 34], [W * 0.9, H * 0.637], [W * 0.08, H * 0.633]], { fill: tone(th, 0.05), seed: 4, b, rough: 2 }); }
     p.bars.forEach((q, i) => { const s = q.at === undefined ? 0.8 + i * 0.4 : c.cue(q.at), k = ease("out", ramp(t, s, 0.8)); if (t < s - 0.25) return; saved(g, () => { g.globalAlpha = ramp(t, s - 0.25, 0.25); drawBar(g, th, p.barStyle, { label: q.label, v: q.value * k, x: W * 0.12, y: barTop + H * (0.022 + i * 0.049), w: W * 0.74, h: 86, t: tick(t), b, hot: 0, seed: i * 7 }); }); });
   },
@@ -144,13 +146,16 @@ const stats = scene({
   draw(c) {
     const { g, t, params: p, theme: th, seed } = c, b = boil(t), cr = c.memo("cr", () => resolve(p.creature)), moves = p.bars.filter((q) => q.from !== q.to), hitAt = moves.length ? Math.min(...moves.map((q) => c.cue(q.at, 0.5))) : c.dur * 0.5, h = ramp(t, hitAt, 0.25), since = t - hitAt;
     const quake = since > 0 ? Math.exp(-since * 3) * (p.reaction === "shudder" ? 34 : 16) : 0; g.translate(noise(t * 30, 1) * quake, noise(t * 30, 2) * quake);
-    drawPlace(c, { ...still, zoom: 1.12 + t * 0.012 }, p.place, "night", hash(p.place, seed), "behind"); g.fillStyle = alpha(tone(th, 0), 0.58); g.fillRect(-60, -60, W + 120, H + 120);
-    const lunge = p.reaction === "lunge" ? ease("back", h) : 0, H0 = Math.min(H * 0.275 / (cr.crown === "antlers" ? 1.2 : 1), ["quadruped", "spider"].includes(cr.body) ? W * 0.62 : 9999);
-    saved(g, () => { g.translate(W * 0.48, H * 0.432 + lunge * H * 0.045); const z = 1 + lunge * 0.24; g.scale(z, z); g.globalAlpha = p.reaction === "none" ? 0.5 : 0.55 + 0.45 * h; drawCreature(g, cr, H0, mood(c, p.reaction === "none" ? 0 : h * (p.reaction === "stare" ? 0.45 : 1)), { side: 1, color: h > 0.5 ? th.accent! : tone(th, 0.8) }); });
-    if (p.reaction === "lights-out" && since > 0) { g.fillStyle = alpha("#000000", clamp(since * 9) * (noise(t * 20, 4) > 0.25 && since < 0.7 ? 0.3 : 0.88)); g.fillRect(-60, -60, W + 120, H + 120); }
+    const lit = p.reaction === "lights-out" ? 1 - ease("smooth", ramp(t, hitAt, 0.45)) : 1; // the dark falls once; it does not strobe
+    drawPlace(c, { ...still, zoom: 1.12 + t * 0.012 }, p.place, "night", hash(p.place, seed), "behind"); g.fillStyle = alpha(tone(th, 0), lerp(0.93, 0.5, lit)); g.fillRect(-60, -60, W + 120, H + 120);
+    drawForeground(c, 1 - lit);
+    // the creature is always readable: a pool of light behind it, a rim along it, and its own eyes when the room goes dark
+    const lunge = p.reaction === "lunge" ? ease("back", h) : 0, room = H * 0.3 / (cr.crown === "antlers" || cr.crown === "halo" ? 1.22 : 1.06), H0 = Math.min(room, ["quadruped", "spider", "hulking", "serpent"].includes(cr.body) ? W * 0.7 : 9999), gx = W * 0.48, gy = H * 0.29, hot = p.reaction === "none" ? 0 : h, q = g.createRadialGradient(gx, gy, 40, gx, gy, 520);
+    q.addColorStop(0, mix(tone(th, 0.62), th.accent!, hot * 0.8)); q.addColorStop(0.55, alpha(mix(tone(th, 0.45), th.accent!, hot * 0.8), 0.42)); q.addColorStop(1, alpha(tone(th, 0.3), 0)); saved(g, () => { g.globalAlpha = lerp(0.42, 0.62, lit); g.fillStyle = q; g.fillRect(-60, 0, W + 120, H * 0.62); });
+    saved(g, () => { g.translate(W * 0.48, H * 0.436 + lunge * H * 0.03); const z = 1 + lunge * 0.16; g.scale(z, z); drawCreature(g, cr, H0, mood(c, p.reaction === "none" ? 0 : h * (p.reaction === "stare" ? 0.45 : 1)), { side: 1, color: mix(tone(th, 0.95), th.accent!, hot * 0.55) }); });
     label(g, th, cr.name, W * 0.48, H * 0.085, { size: 92, max: 800 });
     const n = p.bars.length, step = Math.min(H * 0.082, (H * 0.2) / n), y0 = H * 0.44; blob(g, [[W * 0.07, y0 - 30], [W * 0.9, y0 - 40], [W * 0.91, y0 + n * step + 24], [W * 0.06, y0 + n * step + 16]], { fill: tone(th, 0.03), seed: 9, b, rough: 3 });
-    p.bars.forEach((q, i) => { const s = c.cue(q.at, 0.5), k = q.from === q.to ? 0 : ease(q.dur < 0.8 ? "snap" : "smooth", ramp(t, s, q.dur)), hot = k > 0 ? 1 : 0; saved(g, () => { if (hot) g.translate(noise(t * 24, i) * 5 * Math.exp(-(t - s)), 0); drawBar(g, th, p.barStyle, { label: q.label, v: lerp(q.from, q.to, k), x: W * 0.12, y: y0 + step * (i + 0.42), w: W * 0.72, h: Math.min(130, step * 0.96), t: tick(t), b, hot, seed: i * 7 }); }); });
+    p.bars.forEach((q, i) => { const s = c.cue(q.at, 0.5), k = q.from === q.to ? 0 : ease(q.dur < 0.8 ? "snap" : "smooth", ramp(t, s, q.dur)), hot = k > 0 ? 1 : 0; saved(g, () => { if (hot) g.translate(noise(t * 12, i) * 5 * Math.exp(-(t - s)), 0); drawBar(g, th, p.barStyle, { label: q.label, v: lerp(q.from, q.to, k), x: W * 0.12, y: y0 + step * (i + 0.42), w: W * 0.72, h: Math.min(130, step * 0.96), t: tick(t), b, hot, seed: i * 7 }); }); });
   },
   sounds: (c) => c.params.bars.filter((q) => q.from !== q.to).flatMap((q) => [{ at: c.cue(q.at, 0.5), id: "sting" }, { at: c.cue(q.at, 0.5), id: "boom", gain: 0.8 }]),
 });
@@ -165,11 +170,13 @@ const closeup = scene({
   examples: [{ subject: "keyhole", creature: { name: "Miss Evergrey" }, changeAt: "looking back", place: "bedroom" }, { subject: "face", look: { hair: "long", age: "old" }, feel: "tired", feelAfter: "shocked", changeAt: 0.6 }],
   draw(c) {
     const { g, t, params: p, theme: th, seed } = c, b = boil(t), s = c.cue(p.changeAt), k = ease("out", ramp(t, s, 0.35)), zoom = 1.02 + (t / c.dur) * 0.09 + k * 0.03, cr = p.creature ? c.memo("cr", () => resolve(p.creature!)) : null;
-    drawPlace(c, { ...still, zoom: 1.5 + t * 0.01 }, p.place, "night", hash(p.place, seed), "behind"); g.fillStyle = alpha(tone(th, 0), p.subject === "object" ? 0.35 : 0.5); g.fillRect(0, 0, W, H);
+    drawPlace(c, { ...still, zoom: 1.5 + t * 0.01 }, p.place, "night", hash(p.place, seed), "behind"); g.fillStyle = alpha(tone(th, 0), p.subject === "object" ? 0.35 : 0.5); g.fillRect(0, 0, W, H); if (["hand", "object"].includes(p.subject)) drawForeground(c);
     g.translate(W * 0.49, H * 0.37); g.scale(zoom, zoom); const ink = tone(th, 0.02);
     if (p.subject === "hand") { const gr = g.createRadialGradient(120, 80, 20, 120, 80, 700); gr.addColorStop(0, alpha(tone(th, 0.6), 0.9)); gr.addColorStop(1, alpha(tone(th, 0.4), 0)); g.fillStyle = gr; g.fillRect(-700, -900, 1500, 1800); }
     switch (p.subject) {
-      case "face": { const R = 330, L = lookOf(p.look); blob(g, spline([[-560, 1100], [-430, R * 1.55], [-120, R * 1.15], [160, R * 1.15], [440, R * 1.5], [600, 1100]], true), { fill: tone(th, L.shade * 0.5), seed, b, rough: 2 }); blob(g, [[-110, R * 0.6], [130, R * 0.6], [150, R * 1.5], [-120, R * 1.5]], { fill: tone(th, 0.5), seed: 2, b }); g.translate(noise(tick(t) * (k ? 14 : 0.7), 2) * (k ? 5 : 8), noise(tick(t) * 0.5, 3) * 7); drawFace(g, R, L, k > 0.4 ? p.feelAfter : p.feel, "viewer", { t, b, th, seed }); hatch(g, spline([[-R * 0.7, -R * 0.3], [-R * 0.2, -R * 0.5], [-R * 0.2, R * 0.9], [-R * 0.55, R * 0.7]], true), { angle: 1, gap: 20, w: 7, color: tone(th, 0.16), seed }); break; }
+      case "face": { const R = 330, L = lookOf(p.look); blob(g, spline([[-560, 1100], [-430, R * 1.55], [-120, R * 1.15], [160, R * 1.15], [440, R * 1.5], [600, 1100]], true), { fill: tone(th, L.shade * 0.5), seed, b, rough: 2 }); // the coat below: lapels, buttons and a lit shoulder, so the body carries on under the captions
+        for (const s of [-1, 1]) { brush(g, spline([[s * 130, R * 1.2], [s * 210, R * 1.9], [s * 40, 860], [s * 34, 1140]]), { w: 26, color: tone(th, 0.3), seed: s + 2, b, from: 0.5, to: 1 }); brush(g, spline([[s * 470, R * 1.62], [s * 560, 860], [s * 610, 1140]]), { w: 12, color: tone(th, s > 0 ? 0.62 : 0.24), seed: s + 5, b }); hatch(g, spline([[s * 260, 760], [s * 540, 800], [s * 600, 1140], [s * 250, 1140]], true), { angle: 1.2 * s, gap: 30, w: 6, color: tone(th, 0.2), seed: s + 7 }); }
+        for (const y of [850, 960, 1070]) { blob(g, ellipse(2, y, 19, 19, 14), { fill: tone(th, 0.55), seed: y, b, rough: 0.6 }); blob(g, ellipse(-1, y - 3, 6, 6, 8), { fill: tone(th, 0.1), seed: y, b, rough: 0.3 }); } blob(g, [[-110, R * 0.6], [130, R * 0.6], [150, R * 1.5], [-120, R * 1.5]], { fill: tone(th, 0.5), seed: 2, b }); g.translate(noise(tick(t) * (k ? 14 : 0.7), 2) * (k ? 5 : 8), noise(tick(t) * 0.5, 3) * 7); drawFace(g, R, L, k > 0.4 ? p.feelAfter : p.feel, "viewer", { t, b, th, seed }); hatch(g, spline([[-R * 0.7, -R * 0.3], [-R * 0.2, -R * 0.5], [-R * 0.2, R * 0.9], [-R * 0.55, R * 0.7]], true), { angle: 1, gap: 20, w: 7, color: tone(th, 0.16), seed }); break; }
       case "creature-face": if (cr) { const R = cr.crown === "antlers" ? 190 : 270; if (p.subject === "creature-face") { blob(g, spline([[-620, 1300], [-480, R * 1.9], [-150, R], [150, R], [480, R * 1.9], [620, 1300]], true), { fill: ink, seed, b, rough: 4 }); } g.translate(0, cr.crown === "antlers" ? 90 : 0); g.rotate(noise(t * 0.4, 2) * 0.07); drawHead(g, { ...cr, head: cr.head === "none" ? "round" : cr.head }, R, mood(c, k)); } else label(g, th, "?", 0, 0, { size: 400, max: 500 }); break;
       case "eye": {
         const w = 460, op = 0.52 + k * 0.26 - (noise(t * 1.2, seed) > 0.86 ? 0.45 : 0), lid = (d: number) => spline([[-w, 30], [-w * 0.45, -w * op * 0.86 * d], [w * 0.1, -w * op * d], [w * 0.66, -w * op * 0.58 * d], [w, 0]]), lo = spline([[w, 0], [w * 0.5, w * op * 0.56], [-w * 0.1, w * op * 0.7], [-w * 0.6, w * op * 0.46], [-w, 30]]);
@@ -185,7 +192,9 @@ const closeup = scene({
         break;
       }
       case "keyhole": {
-        const hole = [...ellipse(0, -120, 190, 190, 36, Math.PI * 0.68, Math.PI * 2.32), [170, 420] as P, [-170, 420] as P]; blob(g, rect(-900, -1100, 1800, 2300), { fill: tone(th, 0.09), seed: 1 }); for (let i = -4; i <= 4; i++) brush(g, [[i * 150 + 40, -1000], [i * 150 + 30, 1100]], { w: 8, color: tone(th, 0.02), seed: i, b }); blob(g, spline([[-290, -440], [290, -440], [330, 100], [290, 560], [-290, 560], [-330, 100]], true), { fill: tone(th, 0.26), seed: 2, b }); for (const y of [-385, 505]) blob(g, ellipse(0, y, 20, 20, 14), { fill: tone(th, 0.06), seed: 3, b });
+        const hole = [...ellipse(0, -120, 190, 190, 36, Math.PI * 0.68, Math.PI * 2.32), [170, 420] as P, [-170, 420] as P]; blob(g, rect(-900, -1100, 1800, 2300), { fill: tone(th, 0.09), seed: 1 }); for (let i = -4; i <= 4; i++) brush(g, [[i * 150 + 40, -1000], [i * 150 + 30, 1100]], { w: 8, color: tone(th, 0.02), seed: i, b }); blob(g, spline([[-290, -440], [290, -440], [330, 100], [290, 560], [-290, 560], [-330, 100]], true), { fill: tone(th, 0.26), seed: 2, b }); // the rail and lower panel of the door
+        blob(g, rect(-900, 640, 1800, 120), { fill: tone(th, 0.15), seed: 4, b }); brush(g, [[-900, 764], [900, 764]], { w: 14, color: ink, seed: 5, b }); for (const x of [-560, 60]) { blob(g, rect(x, 812, 500, 420), { fill: tone(th, 0.045), seed: x, b }); brush(g, [[x + 20, 834], [x + 480, 834]], { w: 9, color: tone(th, 0.32), seed: x, b }); hatch(g, rect(x + 30, 850, 440, 340), { angle: 0.9, gap: 34, w: 6, color: tone(th, 0.13), seed: x }); }
+        for (const y of [-385, 505]) blob(g, ellipse(0, y, 20, 20, 14), { fill: tone(th, 0.06), seed: 3, b });
         saved(g, () => { trace(g, hole, true); g.clip(); wash(g, -260, -400, 520, 900, tone(th, 0.72), tone(th, 0.4), seed); brush(g, [[-200, 250], [200, 250]], { w: 10, color: tone(th, 0.15), seed: 3 }); if (cr) { if (k < 1) saved(g, () => { g.translate(20 - k * 300, 300); drawCreature(g, cr, 330 + k * 500, mood(c, 0.1), { side: 1, color: tone(th, 0.95) }); }); if (k > 0) { g.fillStyle = alpha("#000000", k); g.fillRect(-300, -500, 600, 1000); saved(g, () => { const o = ease("out", ramp(t, s + 0.25, 0.25)) * (noise(t * 1.4, 3) > 0.8 ? 0.1 : 1); g.translate(noise(t * 1.3, 1) * 16, -60); blob(g, spline([[-150, 0], [0, -112 * o], [150, 0], [0, 100 * o]], true), { fill: tone(th, 1), seed: 4, b }); if (o > 0.5) { blob(g, ellipse(0, 0, 66, 66, 30), { fill: th.accent!, seed: 5, b }); blob(g, ellipse(0, 0, 24, 40, 18), { fill: "#000000", seed: 6, b }); } }); } } }); brush(g, [...hole, hole[0]!], { w: 15, color: ink, seed: 7, b, from: 1, to: 1 }); break;
       }
       case "under-door": {
@@ -212,7 +221,7 @@ const written = scene({
   examples: [{ surface: "door", title: "House rules", numbered: true, lines: [{ text: "Lock up before ten.", at: "before ten" }, { text: "Never answer the third knock.", at: "third knock", strikeAt: 0.9 }], place: "corridor" }],
   draw(c) {
     const { g, t, params: p, theme: th, seed } = c, b = boil(t), ink = tone(th, 0.04), pale = tone(th, 0.95), S = p.surface, dark = ["door", "blackboard", "stone", "wall"].includes(S);
-    drawPlace(c, { ...still, zoom: 1.35 + t * 0.01 }, p.place, "night", hash(p.place, seed), "behind"); g.fillStyle = alpha(tone(th, 0), 0.62); g.fillRect(0, 0, W, H);
+    drawPlace(c, { ...still, zoom: 1.35 + t * 0.01 }, p.place, "night", hash(p.place, seed), "behind"); g.fillStyle = alpha(tone(th, 0), 0.55); g.fillRect(0, 0, W, H); drawForeground(c);
     g.translate(W * 0.485, H * 0.355); const z = 0.98 + (t / c.dur) * 0.05; g.scale(z, z); g.rotate((dark ? 0 : -0.022) + Math.sin(seed) * 0.008);
     const w = S === "phone" ? 660 : 890, h = H * 0.57, x0 = -w / 2, y0 = -h / 2, back = (v: number, r = 1.4) => { blob(g, rect(x0 + 14, y0 + 20, w, h), { fill: "#000000", seed: 1, rough: 2 }); blob(g, rect(x0, y0, w, h), { fill: tone(th, v), seed: 2, rough: r }); };
     c.memo("noop", () => 0);
@@ -274,9 +283,9 @@ const shadow = scene({
   schema: z.strictObject({ who: Look.optional(), pose: one(POSES, "stand"), poseAfter: one(POSES, "stand"), becomes: CreatureSchema.optional(), changeAt: at.default(0.55), place: one(["bedroom", "parlour", "corridor", "cellar", "kitchen", "attic", "ward", "library"], "bedroom"), ...base }),
   examples: [{ who: { outfit: "nightgown", hair: "long", holding: "candle" }, pose: "reach", becomes: { name: "Applewife", body: "rooted" }, changeAt: "its own shadow", place: "bedroom" }],
   draw(c) {
-    const { g, t, params: p, theme: th, seed } = c, s = c.cue(p.changeAt), k = ramp(t, s, 0.7), fl = noise(t * 8, 3) * 0.02, flick = t > s && t < s + 0.5 && noise(t * 22, 5) > 0;
+    const { g, t, params: p, theme: th, seed } = c, s = c.cue(p.changeAt), k = ramp(t, s, 0.7), fl = noise(t * 8, 3) * 0.02;
     drawPlace(c, still, p.place, "dusk", hash(p.place, seed), "behind"); const who = lookOf(p.who), S = PERSON * 0.62, th2 = { ...th, paper: th.ink!, wash: th.ink!, accent: th.ink!, lamp: th.ink! };
-    saved(g, () => { const sh = c.memo("sh", () => canvas(W / 2, H / 2)); sh.g.clearRect(0, 0, W / 2, H / 2); saved(sh.g, () => { sh.g.scale(0.5, 0.5); sh.g.translate(W * 0.62, H * 0.64); sh.g.scale(1 + fl, 1 + fl); const cr = p.becomes && c.memo("cr", () => resolve(p.becomes!)); if (k < 1 && !(flick && cr)) { sh.g.globalAlpha = cr ? 1 - k : 1; drawPerson(sh.g, who, { from: p.pose, pose: cr ? p.pose : p.poseAfter, mix: cr ? 1 : ease("smooth", k), feel: "blank", dir: "away" }, PERSON * 1.75, { t: tick(t), b: 0, th: th2, seed, rim: th.ink!, side: 1 }); } if (cr && (k > 0 || flick)) { sh.g.globalAlpha = flick ? 1 : k; drawCreature(sh.g, cr, PERSON * 1.7, { ...mood(c, k), theme: th2 }, { side: 1, color: th.ink! }); } }); g.globalAlpha = 0.74; g.filter = "blur(7px)"; g.drawImage(sh.c, 0, 0, W, H); g.filter = "none"; });
+    saved(g, () => { const sh = c.memo("sh", () => canvas(W / 2, H / 2)); sh.g.clearRect(0, 0, W / 2, H / 2); saved(sh.g, () => { sh.g.scale(0.5, 0.5); sh.g.translate(W * 0.62, H * 0.64); sh.g.scale(1 + fl, 1 + fl); const cr = p.becomes && c.memo("cr", () => resolve(p.becomes!)); if (k < 1) { sh.g.globalAlpha = cr ? 1 - k : 1; drawPerson(sh.g, who, { from: p.pose, pose: cr ? p.pose : p.poseAfter, mix: cr ? 1 : ease("smooth", k), feel: "blank", dir: "away" }, PERSON * 1.75, { t: tick(t), b: 0, th: th2, seed, rim: th.ink!, side: 1 }); } if (cr && k > 0) { sh.g.globalAlpha = k; drawCreature(sh.g, cr, PERSON * 1.7, { ...mood(c, k), theme: th2 }, { side: 1, color: th.ink! }); } }); g.globalAlpha = 0.74; g.filter = "blur(7px)"; g.drawImage(sh.c, 0, 0, W, H); g.filter = "none"; });
     saved(g, () => { g.translate(W * 0.3, Y(63)); drawProp(g, "table", PERSON * 0.62, { b: boil(t), th, rim: th.lamp!, side: 1, seed, set: 0 }); g.translate(0, -PERSON * 0.62 * 0.336); drawProp(g, "table-lamp", PERSON * 0.62, { b: boil(t), th, rim: th.lamp!, side: 1, seed, set: 0 }); });
     saved(g, () => { g.translate(W * 0.6, Y(64)); drawPerson(g, who, { from: p.pose, pose: p.pose, mix: 1, feel: k > 0.6 ? "scared" : "blank", dir: "right" }, S, { t: tick(t), b: boil(t), th, seed, rim: th.lamp!, side: -1 }); });
     drawLight(c, { kind: "lamp", x: 30, y: 50, radius: 1.7, strength: 0.9 }, W * 0.36, H * 0.46, 0, 1, []);
@@ -290,7 +299,7 @@ const card = scene({
   schema: z.strictObject({ text: text(60), sub: optText(70), splash: one(["blot", "claw", "drip", "ring", "none"], "blot"), place: one(PLACES, "void"), ...base }),
   examples: [{ text: "He keeps what you drop", sub: "and he is never in a hurry", splash: "claw", place: "tunnel" }],
   draw(c) {
-    const { g, t, params: p, theme: th, seed } = c, b = boil(t), e = ease("out", ramp(t, 0, 0.6)), r = rng("splash", seed); drawPlace(c, { ...still, zoom: 1.05 + t * 0.012 }, p.place, "night", hash(p.place, seed), "behind"); g.fillStyle = alpha(tone(th, 0), 0.42); g.fillRect(0, 0, W, H); g.translate(W * 0.485, H * 0.36);
+    const { g, t, params: p, theme: th, seed } = c, b = boil(t), e = ease("out", ramp(t, 0, 0.6)), r = rng("splash", seed); drawPlace(c, { ...still, zoom: 1.05 + t * 0.012 }, p.place, "night", hash(p.place, seed), "behind"); g.fillStyle = alpha(tone(th, 0), 0.42); g.fillRect(0, 0, W, H); drawForeground(c); g.translate(W * 0.485, H * 0.36);
     if (p.splash === "blot" || p.splash === "drip") { blob(g, spline(Array.from({ length: 22 }, (_, i): P => { const a = (i / 22) * TAU, q = (i % 2 ? r.range(0.9, 1.25) : 0.92) * e; return [Math.cos(a) * 470 * q, Math.sin(a) * 330 * q]; }), true), { fill: tone(th, 0.02), seed, b, rough: 3 }); for (let i = 0; i < 20; i++) { const a = r() * TAU, q = r.range(400, 640) * e, z = r.range(4, 26); blob(g, ellipse(Math.cos(a) * q, Math.sin(a) * q * 0.74, z, z, 12), { fill: tone(th, 0.02), seed: i, b }); } if (p.splash === "drip") for (let i = 0; i < 8; i++) { const x = r.range(-340, 340), l = r.range(120, 460) * ramp(t, 0.3, 2.6); brush(g, [[x, 210], [x, 270 + l]], { w: r.range(16, 40), color: tone(th, 0.02), seed: i, b, from: 1, to: 0.7 }); } }
     if (p.splash === "claw") for (let i = 0; i < 4; i++) brush(g, partial(spline([[-300 + i * 170, -520], [-250 + i * 170, 0], [-380 + i * 170, 520]]), clamp(e * 1.6 - i * 0.18)), { w: 120, color: i === 1 ? th.accent! : tone(th, 0.02), seed: i, b, from: 0.1, to: 0.05, rough: 1.6 });
     if (p.splash === "ring") brush(g, partial(ellipse(0, 0, 460, 430, 60, -1.2, TAU - 1), e), { w: 84, color: tone(th, 0.02), seed, b, from: 0.9, to: 0.1, rough: 1.6 });
@@ -308,7 +317,7 @@ const stage = scene({
     { place: "corridor", light: { kind: "candle", on: "ida" }, actors: [{ kind: "person", id: "ida", x: 30, scale: 0.9, outfit: "nightgown", hair: "plaits", holding: "candle", actions: [{ at: "walked", do: "move", x: 52, dur: 2.4 }, { at: "stopped", do: "feel", feel: "scared" }] }, { kind: "creature", creature: { name: "Applewife", body: "rooted" }, x: 74, scale: 0.6, layer: "back", actions: [{ at: "waiting", do: "appear", how: "fade", dur: 1.5 }] }], camera: [{ at: "stopped", follow: "ida", zoom: 1.7, dur: 0.6 }], mood: "dread" },
     { place: "shore", weather: "rain", light: { kind: "moon" }, lightning: ["flash"], props: [{ prop: "boat", x: 64, y: 64, scale: 1.3 }], sketches: [{ x: 24, y: 63, size: 26, strokes: [{ d: "M10 100 L20 40 L50 10 L80 40 L90 100 Z", fill: "ink", line: "paper", width: 2 }] }], words: [{ text: "Nobody rowed it here", at: 0.6, y: 14 }], camera: [{ at: 0, zoom: 1.1 }, { at: "boat", x: 64, zoom: 1.8, dur: 2 }] },
   ],
-  draw: (c) => drawStage(c as any), sounds: (c) => stageSounds(c as any),
+  check: (c) => checkInk(c as any), draw: (c) => drawStage(c as any), sounds: (c) => stageSounds(c as any),
 });
 void itemBase; void ({} as Creature);
 export const scenes = [stage, roulette, reveal, stats, closeup, written, passage, shadow, card];

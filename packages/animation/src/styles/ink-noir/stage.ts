@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { actAt, actionTimes, camAt, cameraParams, FEELS, itemBase, lens, type Cam, type ItemState } from "../../engine/acting.ts";
+import { actAt, actionTimes, camAt, cameraParams, checkStage, FEELS, itemBase, keepReadable, lens, project, type ItemState, type Readable } from "../../engine/acting.ts";
 import { fit, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
 import { clamp, ease, hash, noise, ramp, TAU, type P } from "../../engine/math.ts";
 import { ellipse, parseSvgPath, spline } from "../../engine/paths.ts";
@@ -10,6 +10,7 @@ import type { SceneCtx, Sfx, SoundCtx, Theme } from "../../engine/style.ts";
 import { CreatureSchema, drawCreature, resolve } from "./creature.ts";
 import { blob, boil, brush, tick, tone } from "./pen.ts";
 import { drawPerson, personLook } from "./person.ts";
+import { drawForeground } from "./foreground.ts";
 import { drawLight, drawPlace, drawWeather, LIGHTS, PLACES, TIMES, WEATHER } from "./places.ts";
 import { drawProp, drawSketch } from "./props.ts";
 
@@ -59,28 +60,32 @@ export const inkWords = (c: SceneCtx<any>, list: z.output<typeof WordsSchema>[])
     });
   }
 };
-const speech = (g: G, st: ItemState, height: number, th: Theme) => {
+const speech = (g: G, st: ItemState, [sx, sy]: [number, number], th: Theme) => {
   if (!st.say) return;
   saved(g, () => {
-    const x = clamp(X(st.x), 250, W - 300), y = Math.max(190, Y(st.y) - height * 1.08 - 40), f = fit(g, "Gotisch", st.say!.text, 460, 260, 64, 34);
+    const close = sy - 40 < 330, x = clamp(close ? sx + (sx < W / 2 ? 400 : -400) : sx, 280, W - 330), y = clamp(sy - 40, 330, H * 0.6), f = fit(g, "Gotisch", st.say!.text, 460, 260, 64, 34);
     g.globalAlpha = st.say!.p * clamp(st.say!.left / 0.25); g.translate(x, y - (f.lines.length - 1) * f.lh); g.textAlign = "center"; g.lineJoin = "round";
     f.lines.forEach((l, i) => { g.strokeStyle = tone(th, 0.02); g.lineWidth = f.size * 0.24; g.strokeText(l, 0, i * f.lh); g.fillStyle = tone(th, 0.98); g.fillText(l, 0, i * f.lh); });
-    brush(g, [[0, (f.lines.length - 1) * f.lh + 18], [clamp(X(st.x) - x, -60, 60) * 0.6, (f.lines.length - 1) * f.lh + 58]], { w: 7, color: tone(th, 0.95), seed: 2, from: 0.3, to: 1 });
+    brush(g, [[0, (f.lines.length - 1) * f.lh + 18], [clamp(sx - x, -60, 60) * (close ? 1.4 : 0.6), (f.lines.length - 1) * f.lh + 58]], { w: 7, color: tone(th, 0.95), seed: 2, from: 0.3, to: 1 });
   });
 };
 
+const heightOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === "creature" ? resolve(it.creature).height : it.kind === "eyes" ? 0.1 : 1) * PERSON : "prop" in it ? propOf(it.prop).size * PERSON : (it.size / 100) * W) * s.scale;
+const depth = { back: 0.82, mid: 1, front: 1.18 };
+/** Where everything stands at a moment, and a camera that keeps lettering whole. */
+const blocking = (c: Pick<SceneCtx<StageParams & Record<string, unknown>>, "params" | "dur" | "seed" | "cue">, t: number) => {
+  const p = c.params, cue = (a: any) => c.cue(a), items: Any[] = [...p.sketches, ...p.props, ...p.actors];
+  const st = items.map((it, i) => actAt({ ...it, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "rage" in it ? it.rage : 0 }, t, cue, hash(c.seed, i)));
+  const find = (id: string) => { const i = items.findIndex((x) => x.id === id); return i < 0 ? null : st[i]!; }, readable: Readable[] = [], actors: Readable[] = [];
+  items.forEach((it, i) => { const q = st[i]!, h = heightOf(it, q), base = { x: X(q.x), depth: depth[it.layer], alpha: q.alpha * (1 - q.clip) }; if ("prop" in it && it.label) { const k = h / 100; readable.push({ ...base, y: Y(q.y) - k * (it.prop === "sign" ? 73 : it.prop === "gravestone" ? 58 : 45), w: Math.min(76 * k, it.label.length * 17 * k, 800), h: 32 * k, name: `the label "${it.label}" on ${it.prop}` }); } else if ("kind" in it && it.kind !== "eyes") actors.push({ ...base, y: Y(q.y) - h / 2, w: h * 0.34, h, name: `${it.kind} "${it.id ?? (it.kind === "creature" ? it.creature.name : i + 1)}"` }); });
+  return { items, st, find, readable, actors, cam: keepReadable(camAt(p.camera, p.drift, t, c.dur, cue, c.seed, find), readable) };
+};
+export const checkInk = (c: SceneCtx<StageParams & Record<string, unknown>>): string[] => checkStage((t) => blocking(c, t), c.dur);
 export const drawStage = (c: SceneCtx<StageParams & Record<string, unknown>>) => {
-  const { g, t, params: p, theme: th, seed } = c, tt = tick(t), b = boil(t), cue = (a: any) => c.cue(a);
-  const items: Any[] = [...p.sketches, ...p.props, ...p.actors];
-  const state = (it: Any, i: number, time: number) => actAt({ ...it, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "rage" in it ? it.rage : 0 }, time, cue, hash(seed, i));
-  const st = items.map((it, i) => state(it, i, t));
-  const find = (id: string) => { const i = items.findIndex((x) => x.id === id); return i < 0 ? null : st[i]!; };
-  const cam: Cam = camAt(p.camera, p.drift, t, c.dur, cue, seed, find);
+  const { g, t, params: p, theme: th, seed } = c, tt = tick(t), b = boil(t), { items, st, find, cam } = blocking(c, t);
   const side = X(p.light.x) >= W / 2 ? 1 : -1, rimBase = p.light.kind === "candle" || p.light.kind === "fire" || p.light.kind === "lamp" ? th.lamp! : tone(th, 0.92);
   drawPlace(c, cam, p.place, p.time, hash(p.place, seed), "behind");
-  const heightOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === "creature" ? resolve(it.creature).height : it.kind === "eyes" ? 0.1 : 1) * PERSON : "prop" in it ? propOf(it.prop).size * PERSON : (it.size / 100) * W) * s.scale;
   const order = items.map((_, i) => i).sort((a, q) => { const L = { back: 0, mid: 1, front: 2 }; return L[items[a]!.layer] - L[items[q]!.layer] || st[a]!.y - st[q]!.y; });
-  const depth = { back: 0.82, mid: 1, front: 1.18 };
   const paint = (i: number) => {
     const it = items[i]!, s = st[i]!, h = heightOf(it, s), sd = hash(seed, i) % 9999, rim = { rim: rimBase, side: side * s.flip };
     saved(g, () => {
@@ -105,8 +110,9 @@ export const drawStage = (c: SceneCtx<StageParams & Record<string, unknown>>) =>
   if (holder) { const h = heightOf(items[hi]!, holder), prop = "prop" in items[hi]!; lx = X(holder.x) + (prop ? 0 : holder.flip * h * 0.17); ly = Y(holder.y) - h * (prop ? 0.6 : 0.52); aim = holder.flip > 0 ? 0 : Math.PI; }
   g.save(); lens(g, cam, 1, t, seed); const m = g.getTransform(); g.restore();
   drawLight(c, p.light, m.a * lx + m.c * ly + m.e, m.b * lx + m.d * ly + m.f, aim, cam.zoom, p.lightning.map((a) => c.cue(a)));
+  if (p.place === "void") drawForeground(c);
   for (const i of order) if ("kind" in items[i]! && (items[i] as any).kind === "eyes") paint(i);
-  for (const i of order) saved(g, () => { lens(g, cam, 1, t, seed); speech(g, st[i]!, heightOf(items[i]!, st[i]!), th); });
+  for (const i of order) speech(g, st[i]!, project(cam, 1, X(st[i]!.x), Y(st[i]!.y) - heightOf(items[i]!, st[i]!) * 1.08), th);
   inkWords(c, p.words);
 };
 const eyes = (g: G, it: { pairs: number; spread: number }, s: ItemState, t: number, th: Theme, sd: number) => {

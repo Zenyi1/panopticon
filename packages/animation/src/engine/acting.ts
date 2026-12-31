@@ -118,3 +118,39 @@ export const lens = (g: any, c: Cam, depth: number, t: number, seed: number) => 
   g.translate(W / 2 - ox + noise(t * 14, seed) * c.shake * 9 * depth, H / 2 - oy + noise(t * 14, seed + 5) * c.shake * 9 * depth);
   g.rotate((c.tilt * Math.PI) / 180); g.scale(z, z); g.translate(-W / 2, -H / 2);
 };
+
+/** Where the lens puts a point of a layer, without hand-held shake. */
+export const project = (c: Cam, depth: number, x: number, y: number): [number, number] => {
+  const z = Math.max(1, 1 + (c.zoom - 1) * (0.35 + 0.65 * depth)), room = (span: number) => (span * MARGIN * z + (span * (z - 1)) / 2) * 0.96, lim = (v: number, h: number) => clamp(v, -h, h);
+  const a = (c.tilt * Math.PI) / 180, px = (x - W / 2) * z, py = (y - H / 2) * z;
+  return [W / 2 - lim((X(c.x) - W / 2) * z * depth, room(W)) + px * Math.cos(a) - py * Math.sin(a), H / 2 - lim((Y(c.y) - Y(45)) * z * depth, room(H) * 0.8) + px * Math.sin(a) + py * Math.cos(a)];
+};
+/** Something the viewer has to read (a sign, a labelled prop) in the world: its middle, width and height in pixels, and how visible it is. */
+export interface Readable { x: number; y: number; w: number; h: number; depth: number; alpha: number; name: string }
+export const SAFE = { x0: W * 0.045, x1: W * 0.925, y0: H * 0.035, y1: H * 0.645 };
+export const onScreen = (c: Cam, r: Readable) => { const z = Math.max(1, 1 + (c.zoom - 1) * (0.35 + 0.65 * r.depth)), [x, y] = project(c, r.depth, r.x, r.y); return { x0: x - (r.w * z) / 2, x1: x + (r.w * z) / 2, y0: y - (r.h * z) / 2, y1: y + (r.h * z) / 2, z }; };
+/** Eases the camera out and across so that lettering it would cut in half stays whole. Lettering wholly out of the picture is left there. */
+export const keepReadable = (cam: Cam, list: Readable[]): Cam => {
+  const c = { ...cam };
+  for (const r of list) {
+    if (r.alpha <= 0.02) continue; const b = onScreen(c, r); if (b.x1 < -r.w * b.z * 0.4 || b.x0 > W + r.w * b.z * 0.4) continue;
+    let zoom = c.zoom; const wide = (SAFE.x1 - SAFE.x0) / r.w; if (b.z > wide) zoom = Math.max(1, 1 + (wide - 1) / (0.35 + 0.65 * r.depth)); c.zoom = lerp(c.zoom, zoom, clamp(r.alpha));
+    for (let k = 0; k < 2; k++) { const q = onScreen(c, r), dx = q.x0 < SAFE.x0 ? SAFE.x0 - q.x0 : q.x1 > SAFE.x1 ? SAFE.x1 - q.x1 : 0, dy = q.y0 < SAFE.y0 ? SAFE.y0 - q.y0 : 0; c.x -= ((dx / (q.z * r.depth)) / W) * 100 * clamp(r.alpha); c.y -= ((dy / (q.z * r.depth)) / H) * 100 * clamp(r.alpha); }
+  }
+  return c;
+};
+/** Shared layout check for the two staged styles. */
+export const checkStage = (at: (t: number) => { cam: Cam; readable: Readable[]; actors: Readable[] }, dur: number): string[] => {
+  const out: string[] = [], n = 8, seen = new Map<string, { life: number; cut: number; gone: number; low: number; hid: number; by: string; kind: string }>();
+  for (let k = 1; k <= n; k++) { const { cam, readable, actors } = at((k / n) * dur * 0.999); for (const [kind, l] of [["text", readable], ["actor", actors]] as const) for (const r of l) {
+    if (r.alpha < 0.3) continue; const e = seen.get(kind + r.name) ?? { life: 0, cut: 0, gone: 0, low: 0, hid: 0, by: "", kind }, b = onScreen(cam, r), vx = (Math.min(W, b.x1) - Math.max(0, b.x0)) / Math.max(1, b.x1 - b.x0), vy = (Math.min(H * 0.655, b.y1) - Math.max(0, b.y0)) / Math.max(1, b.y1 - b.y0); e.life++; if (vx <= 0.05 || (b.y1 < 0 || b.y0 > H)) e.gone++; else if (vx < 0.8) e.cut++; if (vx > 0.05 && vy < 0.35) e.low++;
+    if (kind === "text") for (const a of actors) { if (a.alpha < 0.6 || a.depth < r.depth) continue; const q = onScreen(cam, a), ov = Math.max(0, Math.min(b.x1, q.x1) - Math.max(b.x0, q.x0)) * Math.max(0, Math.min(b.y1, q.y1) - Math.max(b.y0, q.y0)); if (ov > 0.45 * (b.x1 - b.x0) * (b.y1 - b.y0)) { e.hid++; e.by = a.name; break; } }
+    seen.set(kind + r.name, e); } }
+  for (const [key, e] of seen) { const name = key.slice(e.kind.length); if (e.life < 2) continue;
+    if (e.gone === e.life) out.push(`${name} is never in the picture; bring its x into 10..85 or point the camera at it`);
+    else if (e.kind === "text" && (e.cut + e.gone) / e.life > 0.4) out.push(`${name} is cut off by the edge of the frame; use a smaller scale or camera zoom, or move it nearer the middle (x 30..65)`);
+    else if (e.kind === "text" && e.hid / e.life > 0.6) out.push(`${name} is hidden behind ${e.by}; move one of them at least 20 in x`);
+    else if (e.kind === "text" && e.low / e.life > 0.5) out.push(`${name} is under the captions; raise it so its writing sits above y 62`);
+    else if (e.kind === "actor" && e.low / e.life > 0.8) out.push(`${name} is mostly behind the captions; stand it at y 60..64 (y is where its feet are)`); }
+  return out;
+};

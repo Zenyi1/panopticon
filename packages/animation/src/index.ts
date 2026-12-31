@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import type { Narration, SceneSpec, Script } from "@pan/core";
 import { parseCue, cueInNarration, walkCues } from "./engine/cues.ts";
 import { describe, explain } from "./engine/schema.ts";
+import { layoutProblems } from "./engine/layout.ts";
 import { renderVideo as render, stillCanvas } from "./engine/render.ts";
 import { getStyle, STYLES } from "./styles/index.ts";
 
@@ -39,7 +40,7 @@ ${[...shapes].map(([k, v]) => `${k} = ${v}`).join("\n")}
 `;
 }
 
-/** Problems in words the script writer can act on; [] when the script will render. */
+/** Problems in words the script writer can act on, including lettering and actors the viewer would not see; [] when all is well. */
 export function validateScript(styleId: string, script: Script): string[] {
   const st = STYLES.find((s) => s.id === styleId);
   if (!st) return [`unknown style "${styleId}"; use one of ${STYLES.map((s) => s.id).join(", ")}`];
@@ -60,7 +61,7 @@ export function validateScript(styleId: string, script: Script): string[] {
   });
   const run = script.beats.findIndex((b, i) => i >= 2 && b.scene?.template !== "stage" && b.scene?.template === script.beats[i - 1]!.scene?.template && b.scene?.template === script.beats[i - 2]!.scene?.template);
   if (run >= 0) out.push(`beats ${run - 1} to ${run + 1} all use "${script.beats[run]!.scene.template}"; vary the staging`);
-  return out;
+  return out.length ? out : layoutProblems(st, script); // staging can only be checked once everything parses
 }
 
 export async function renderVideo(o: { script: Script; narration: Narration; styleId: string; theme: Record<string, string>; seed: string | number; outDir: string; onProgress?: (fraction: number) => void }): Promise<{ filePath: string; thumbnailPath: string; durationSec: number }> {

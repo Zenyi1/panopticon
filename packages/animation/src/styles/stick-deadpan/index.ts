@@ -36,6 +36,7 @@ export const stickDeadpan: StyleDef = {
 - \`sketches\` draw whatever is missing. Two or three clumsy filled shapes are in character; neat ones are not.
 - Faces: \`blank\` is the default and usually the funniest. Change it once per shot.
 - Numbers, dates and quotations must be true. Jokes go at the decision-makers, never at victims or at any people as a group.
+- The strip below the captions draws its own ground, props and a passer-by; leave it alone. The camera eases out rather than cut a labelled prop in half, but keep signs near x 30..65 anyway.
 - Keep feet at y 60..64 and labels at y 8..30, x 10..88.
 - Moods drive the music: deadpan (oompah), busy, pompous, triumphant, doom, awkward (almost nothing), silence.
 - \`transition\`: cut nearly always.`,
