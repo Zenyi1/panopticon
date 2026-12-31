@@ -271,8 +271,9 @@ export function createApp(data: Data, port: () => number, dist = DIST) {
   });
   app.post("/api/videos/:id/retry", async (c) => {
     await body(c, z.object({}));
-    const v = store.get("videos", { id: id(c) });
-    if (!v || !store.update("videos", { id: v.id, status: "failed" }, { status: "scripting", error: null, attempts: 0, updatedAt: now() })) throw new Refused(409, "This video is not marked as failed any more");
+    const v = store.get("videos", { id: id(c) }), studio = await part("studio");
+    // Studio keeps the finished script when there is one, so a retry costs less and stays the same episode.
+    if (!v || !studio.retryVideo(store, v.id)) throw new Refused(409, "This video is not marked as failed any more");
     store.log("owner", `Asked to make "${v.title}" again`, { channelId: v.channelId });
     return c.json({ ok: true });
   });

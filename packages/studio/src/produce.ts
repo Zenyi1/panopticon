@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { videoDir, type ChannelConfig, type Narration, type Script, type Store, type Video, type VideoStatus } from "@pan/core";
-import { judge, judgedPart, mediaChecks, similarityChecks, verdict, durationCheck, type Check } from "./checks.ts";
+import { mediaChecks, verdict, durationCheck, type Check } from "./checks.ts";
+import { MAX_ROUNDS, settle, type Correcting } from "./correct.ts";
 import { withDefaults, type StudioDeps } from "./deps.ts";
 import { takeLease } from "./lease.ts";
 import { hashOf, lengthRange, recordPace } from "./text.ts";
-import { lengthProblem, QualityError, repair, tidy, writeContext, writeScript, type Draft } from "./write.ts";
+import { isLayout, lengthProblem, problemsWith, QualityError, repair, tidy, writeContext, writeScript, type Draft } from "./write.ts";
 
 const WORKING: VideoStatus[] = ["scripting", "voicing", "rendering", "checking"];
 /** Tries at the same stage, counting crashes, before giving up. */
@@ -16,9 +17,18 @@ const MINUTE = 60_000;
 const isOutage = (m: string) => /claude (exited|error|timed out)|ENOENT|not set up on this computer|could not start|ENOSPC|EAI_AGAIN/i.test(m);
 
 /** Progress that must survive a crash, next to the video's files. */
-interface Work { draft?: Draft; /** notes for the one automatic rewrite */ redo?: string[]; redone?: boolean; speed?: number; fits?: number; judged?: { key: string; checks: Check[] }; voiced?: { key: string; narration: Narration }; rendered?: { key: string; filePath: string; thumbnailPath: string; durationSec: number } }
+interface Work extends Correcting { draft?: Draft; /** notes for the one automatic rewrite */ redo?: string[]; redone?: boolean; speed?: number; fits?: number; voiced?: { key: string; narration: Narration }; rendered?: { key: string; filePath: string; thumbnailPath: string; durationSec: number } }
 
 class Stopped extends Error {}
+
+/** Gives a failed video a fresh start from its current text, or from its idea if it has none. */
+export function retryVideo(store: Store, videoId: string): boolean {
+  const v = store.get("videos", { id: videoId });
+  if (!v || !store.update("videos", { id: videoId, status: "failed" }, { status: v.script ? "voicing" : "scripting", error: null, quality: null, attempts: 0, updatedAt: new Date().toISOString() })) return false;
+  rmSync(join(videoDir(videoId), "work.json"), { force: true });
+  store.log("studio", `Trying "${v.title}" again`, { channelId: v.channelId, data: { videoId } });
+  return true;
+}
 
 /** Takes a video as far as it can go: to `review` or `ready`, or to `failed` with the reason. Safe to call again after a crash. */
 export async function produceVideo(store: Store, channel: ChannelConfig, videoId: string, deps?: Partial<StudioDeps>): Promise<Video> {
@@ -52,13 +62,16 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
     if (fix === "render") { save({ redone: true, voiced: undefined, rendered: undefined }); move(from, { ...report, status: "voicing", attempts: 0 }); }
     else { save({ redone: true, redo: reasons, draft: undefined, fits: 0, speed: undefined }); move(from, { ...report, status: "scripting", attempts: 0 }); }
   };
-  /** Judging is paid for once per version of the text. */
-  const contentChecks = async (s: Script) => {
-    const key = judgedPart(channel, s), similar = similarityChecks(store, channel, videoId, s);
-    if (similar.some((x) => !x.passed) && !work.judged) return similar;
-    if (work.judged?.key !== key) save({ judged: { key, checks: await judge(channel, s, d) } });
-    return [...similar, ...work.judged!.checks];
+  /** Judges the text and repairs flagged lines in place. Null when that ended this stage. */
+  const settled = async (from: VideoStatus, script: Script) => {
+    const r = await settle(store, channel, current(), script, d, { get: () => work, save, keep: (x) => move(from, { script: x, title: x.title }), say: (m) => say(m.slice(0, 600)) });
+    const reasons = verdict(r.checks).reasons;
+    if (r.outcome === "structural") secondChance(from, reasons, "script", r.checks);
+    if (r.outcome === "refused") { move(from, { quality: { passed: false, checks: r.checks } }); fail(`Could not be corrected in ${MAX_ROUNDS} rounds. ${reasons.join(" ")}`); }
+    return r.outcome === "ok" ? r : null;
   };
+  /** Length changes touch text that was already approved, so they earn at least one more round of corrections. */
+  const reopen = () => save({ rounds: Math.min(work.rounds ?? 0, MAX_ROUNDS - 1), final: undefined });
 
   const stages: Record<string, () => Promise<void>> = {
     async scripting() {
@@ -68,10 +81,8 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
         script = await repair(store, channel, await writeContext(store, channel, v, d), v.script, work.redo, d);
         // the notes are kept until the new text is stored, so a crash here repeats the rewrite instead of skipping it
       } else script = await writeScript(store, channel, v, d, work.draft, (draft) => save({ draft }));
-      const checked = verdict(await contentChecks(script));
-      if (checked.reasons.length) { move("scripting", { script, title: script.title }); return secondChance("scripting", checked.reasons, "script", checked.checks); }
       move("scripting", { script, title: script.title, status: "voicing", attempts: 1 });
-      save({ redo: undefined, draft: undefined });
+      save({ redo: undefined, draft: undefined, rounds: 0, final: undefined });
       say(`Wrote "${script.title}"`);
     },
 
@@ -79,6 +90,10 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
       let script = current().script!;
       const { min, max } = lengthRange(channel), base = channel.voice.speed;
       for (;;) {
+        // Settle the words first: narrating a line that is about to change is wasted work.
+        const ok = await settled("voicing", script);
+        if (!ok) return;
+        script = ok.script;
         const speed = work.speed ?? base, key = hashOf([script.beats.map((b) => [b.id, b.narration, b.holdSeconds]), channel.voice.id, speed, channel.language]);
         if (work.voiced?.key !== key || !existsSync(work.voiced.narration.wavPath)) {
           const narration = await d.narrate({ beats: script.beats, voice: { id: channel.voice.id, speed }, language: channel.language, outDir: dir });
@@ -93,13 +108,10 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
         const nudged = speed * (sec / (sec < min ? min + 2 : max - 2));
         if (Math.abs(nudged / base - 1) <= 0.07) { save({ fits: fits + 1, speed: Number(nudged.toFixed(3)) }); continue; }
         say(`"${script.title}" came out at ${sec.toFixed(0)} s; adjusting the text`);
-        script = tidy(await repair(store, channel, await writeContext(store, channel, current(), d), script, [lengthProblem(store, channel, script, sec)], d), channel);
-        save({ fits: fits + 1, speed: undefined });
+        script = tidy(await repair(store, channel, await writeContext(store, channel, current(), d), script, [lengthProblem(store, channel, script, sec)], d, { known: (await problemsWith(store, channel, script, d)).filter(isLayout) }), channel);
+        save({ fits: fits + 1, speed: undefined }); reopen();
         move("voicing", { script, title: script.title });
       }
-      // Text changed for length has not been judged yet; find out before the expensive render.
-      const checked = verdict(await contentChecks(script));
-      if (checked.reasons.length) return secondChance("voicing", checked.reasons, "script", checked.checks);
       move("voicing", { status: "rendering", attempts: 1, durationSec: work.voiced!.narration.durationSec });
       say(`Narrated "${script.title}" (${work.voiced!.narration.durationSec.toFixed(0)} s)`);
     },
@@ -123,8 +135,11 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
     async checking() {
       const v = current();
       if (!work.voiced || !v.filePath || !existsSync(v.filePath)) return move("checking", { status: "rendering" });
+      const ok = await settled("checking", v.script!);
+      if (!ok) return;
+      if (ok.script !== v.script) return move("checking", { status: "voicing" });
       const media = await d.inspectMedia(v.filePath, work.voiced.narration);
-      const checked = verdict([...mediaChecks(channel, v.script!, work.voiced.narration, media), ...await contentChecks(v.script!)], work.voiced.narration);
+      const checked = verdict([...mediaChecks(channel, v.script!, work.voiced.narration, media), ...ok.checks], work.voiced.narration);
       if (checked.reasons.length) return secondChance("checking", checked.reasons, checked.fix, checked.checks);
       const status = channel.autonomy.reviewFinishedVideo ? "review" : "ready";
       move("checking", { status, quality: { passed: true, checks: checked.checks }, durationSec: media.durationSec, error: null });

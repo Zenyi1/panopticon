@@ -2,7 +2,8 @@ import type { ChannelConfig, Narration, QualityReport, Script, Store } from "@pa
 import { z } from "zod";
 import type { StudioDeps } from "./deps.ts";
 import type { MediaReport, Span } from "./media.ts";
-import { factsPrompt, guardrailPrompt, guardrailsOf, needsFacts } from "./prompts.ts";
+import { factsPrompt, flagText, forJudge, guardrailPrompt, guardrailsOf, needsFacts, type Flag } from "./prompts.ts";
+import { placesWith, toPlace } from "./places.ts";
 import { hashOf, lengthRange, narrationOf, sceneOverlap, textOverlap } from "./text.ts";
 import { previousScripts } from "./write.ts";
 
@@ -29,25 +30,32 @@ export function similarityChecks(store: Store, c: ChannelConfig, videoId: string
   ];
 }
 
-/** What the judges decided depends only on this. */
-export const judgedPart = (c: ChannelConfig, s: Script) => hashOf([s.title, s.description, s.beats.map((b) => [b.narration, b.scene]), guardrailsOf(c)]);
+/** What the judges decided depends only on what they were shown. */
+export const judgedPart = (c: ChannelConfig, s: Script) => hashOf([forJudge(s), guardrailsOf(c)]);
+export interface Judgement { checks: Check[]; flags: Flag[] }
+
+const Safe = z.array(z.object({ where: z.string(), onScreen: z.string().optional(), text: z.string() })).default([]);
+const Report = { quote: z.string().default(""), where: z.array(z.string()).default([]), why: z.string().default(""), safe: Safe };
+const explained = (r: { quote: string; safe: unknown[] }) => r.quote.trim() !== "" && r.safe.length > 0;
 
 /** Judged by separate calls that never see the writer's reasoning. */
-export async function judge(c: ChannelConfig, s: Script, d: StudioDeps): Promise<Check[]> {
+export async function judge(c: ChannelConfig, s: Script, d: StudioDeps): Promise<Judgement> {
   const rules = guardrailsOf(c);
-  const Rules = z.object({ rules: z.array(z.object({ rule: z.number().int(), broken: z.boolean(), why: z.string() })).length(rules.length) });
-  const Claims = z.object({ claims: z.array(z.object({ claim: z.string(), beat: z.string().default(""), verdict: z.enum(["correct", "doubtful", "wrong"]), why: z.string().default("") })) });
+  const Rules = z.object({ rules: z.array(z.object({ rule: z.number().int(), broken: z.boolean(), ...Report }).refine((r) => !r.broken || explained(r), 'a broken rule needs "quote" and "safe"')).length(rules.length) });
+  const Claims = z.object({ claims: z.array(z.object({ claim: z.string(), verdict: z.enum(["correct", "overstated", "wrong"]), ...Report }).refine((r) => r.verdict === "correct" || explained(r), 'a claim that is not correct needs "quote" and "safe"')).min(1) });
   const [g, f] = await Promise.all([
     d.ask({ ...guardrailPrompt(c, s), schema: Rules, timeoutMs: 900_000 }),
     needsFacts(c) ? d.ask({ ...factsPrompt(c, s), schema: Claims, timeoutMs: 900_000 }) : null,
   ]);
-  const broken = g.rules.filter((r) => r.broken);
-  const out: Check[] = [{ name: "Channel rules", passed: !broken.length, detail: broken.length ? broken.map((r) => `${rules[r.rule - 1] ?? "A rule"} ${r.why}`).join(" | ") : `${rules.length} rules respected` }];
-  if (f) {
-    const bad = f.claims.filter((x) => x.verdict !== "correct");
-    out.push({ name: "Facts", passed: !bad.length && f.claims.length > 0, detail: bad.length ? bad.map((x) => `${x.beat ? `${x.beat}: ` : ""}"${x.claim}" is ${x.verdict}. ${x.why}`).join(" | ") : f.claims.length ? `${f.claims.length} claims checked` : "the checker returned no claims" });
-  }
-  return out;
+  const flag = (kind: Flag["kind"], grade: Flag["grade"], r: z.infer<typeof Rules>["rules"][number] | z.infer<typeof Claims>["claims"][number], why: string): Flag => {
+    const named = [...r.where, ...r.safe.map((x) => x.where)].map((w) => toPlace(s, w)).filter((w) => w !== null);
+    return { kind, grade, quote: r.quote, why, safe: r.safe, where: [...new Set([...named, ...placesWith(s, r.quote)])] };
+  };
+  const broken = g.rules.filter((r) => r.broken).map((r) => flag("rule", "wrong", r, `${rules[r.rule - 1] ?? "A rule"} ${r.why}`));
+  const bad = (f?.claims ?? []).filter((x) => x.verdict !== "correct").map((x) => flag("fact", x.verdict as Flag["grade"], x, x.why));
+  const checks: Check[] = [{ name: "Channel rules", passed: !broken.length, detail: broken.length ? broken.map(flagText).join(" | ") : `${rules.length} rules respected` }];
+  if (f) checks.push({ name: "Facts", passed: !bad.length, detail: bad.length ? bad.map(flagText).join(" | ") : `${f.claims.length} claims checked` });
+  return { checks, flags: [...broken, ...bad] };
 }
 
 export function durationCheck(c: ChannelConfig, seconds: number): Check {

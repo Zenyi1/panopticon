@@ -10,7 +10,7 @@ export interface BrainPart {
   scoreVideos(store: Store, channelId: string): { videoId: string; score: number | null }[];
   rollbackPlaybook(store: Store, channelId: string, version: number): Playbook;
 }
-export interface StudioPart { proposeIdeas(store: Store, channel: ChannelConfig, count: number): Promise<Idea[]> }
+export interface StudioPart { proposeIdeas(store: Store, channel: ChannelConfig, count: number): Promise<Idea[]>; retryVideo(store: Store, videoId: string): boolean }
 export interface AnimationPart { listStyles(): { id: string; name: string; description: string }[] }
 export interface Parts { publish: PublishPart; brain: BrainPart; studio: StudioPart; animation: AnimationPart }
 export type PartName = keyof Parts;

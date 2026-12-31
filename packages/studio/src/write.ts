@@ -1,7 +1,7 @@
 import { Script, type ChannelConfig, type Idea, type Store, type Video } from "@pan/core";
 import { z } from "zod";
 import type { StudioDeps } from "./deps.ts";
-import { critiquePrompt, repairPrompt, revisePrompt, writePrompt, type WriteContext } from "./prompts.ts";
+import { critiquePrompt, repairPrompt, revisePrompt, shotsPrompt, writePrompt, type WriteContext } from "./prompts.ts";
 import { applyPatch, holdOf, lengthRange, narrationOf, pace, predictSeconds, spokenWords, type Patch } from "./text.ts";
 
 /** Something about the content itself is not good enough. Handled by a rewrite, not by trying the same thing again. */
@@ -40,7 +40,7 @@ export function tidy(s: Script, c: ChannelConfig): Script {
 }
 
 /** Everything a script must satisfy before it is worth narrating. */
-export async function problemsWith(store: Store, c: ChannelConfig, s: Script, d: StudioDeps): Promise<string[]> {
+export async function problemsWith(store: Store, c: ChannelConfig, s: Script, d: StudioDeps, withLength = true): Promise<string[]> {
   const out = [...await d.validateScript(c.style, s)], ids = new Set<string>();
   for (const b of s.beats) {
     if (!/\p{L}|\p{N}/u.test(b.narration)) out.push(`beat ${b.id}: narration is empty; every beat must say something`);
@@ -51,7 +51,7 @@ export async function problemsWith(store: Store, c: ChannelConfig, s: Script, d:
   }
   if (holdOf(s) > 10) out.push(`holds add up to ${holdOf(s).toFixed(1)} s of silence; keep them under 10 s in total`);
   const { min, max } = lengthRange(c), sec = predictSeconds(store, c, s);
-  if (sec < min + 1 || sec > max - 1) out.push(lengthProblem(store, c, s, sec));
+  if (withLength && (sec < min + 1 || sec > max - 1)) out.push(lengthProblem(store, c, s, sec));
   return out;
 }
 
@@ -63,14 +63,38 @@ export function lengthProblem(store: Store, c: ChannelConfig, s: Script, seconds
     : `the video would run ${seconds.toFixed(0)} s but must be ${min.toFixed(0)} to ${max.toFixed(0)} s: it has ${now} spoken words, cut about ${n}`;
 }
 
-export async function repair(store: Store, c: ChannelConfig, x: WriteContext, script: Script, problems: string[], d: StudioDeps): Promise<Script> {
-  let s = script, left = problems;
-  for (let i = 0; i < MAX_REPAIRS && left.length; i++) {
-    const p = await d.ask({ ...repairPrompt(x, s, left.slice(0, 25)), schema: PatchSchema, ...LLM });
-    s = tidy(applyPatch(s, p as Patch), c);
-    left = await problemsWith(store, c, s, d);
+/** The animation package's staging remarks: the shot renders, but something in it is hard to see. Anything else must be fixed. */
+const LAYOUT = /is never in the picture|is cut off|is hidden behind|under the captions|behind the captions|written on top of each other/;
+export const isLayout = (p: string) => /^beat \d+ \(/.test(p) && LAYOUT.test(p);
+const LAYOUT_TRIES = 2;
+/** The beat a problem belongs to, when redrawing that one shot can solve it. */
+const shotOf = (s: Script, p: string) => { const id = /^beat \d+ \(([^)]+)\)/.exec(p)?.[1]; return id && !p.includes("used twice") && s.beats.some((b) => b.id === id) ? id : null; };
+const Shots = z.object({ shots: z.array(z.object({ id: z.string(), scene: Script.shape.beats.element.shape.scene })) });
+
+/**
+ * Solves problems within a few tries. Faults in single shots change only those shots' drawing; the rest needs the writer.
+ * Invalid scripts are refused at the end, staging remarks are logged and accepted. `known` remarks were accepted before.
+ */
+export async function repair(store: Store, c: ChannelConfig, x: WriteContext, script: Script, problems: string[], d: StudioDeps, o: { withLength?: boolean; known?: string[] } = {}): Promise<Script> {
+  const fresh = (ps: string[]) => ps.filter((p) => !o.known?.includes(p));
+  let s = script, left = fresh(problems), staged = 0;
+  for (let i = 0; i < MAX_REPAIRS + LAYOUT_TRIES && left.length; i++) {
+    const must = left.filter((p) => !isLayout(p));
+    if (must.length ? i >= MAX_REPAIRS : staged >= LAYOUT_TRIES) break;
+    const ids = [...new Set(left.map((p) => shotOf(s, p)))];
+    if (ids.every((id) => id !== null)) {
+      if (!must.length) staged++;
+      const r = await d.ask({ ...shotsPrompt(x, s, left.slice(0, 25), ids), schema: Shots, ...LLM });
+      s = { ...s, beats: s.beats.map((b) => { const n = ids.includes(b.id) && r.shots.find((y) => y.id === b.id); return n ? { ...b, scene: n.scene } : b; }) };
+    } else {
+      const p = await d.ask({ ...repairPrompt(x, s, left.slice(0, 25)), schema: PatchSchema, ...LLM });
+      s = tidy(applyPatch(s, p as Patch), c);
+    }
+    left = fresh(await problemsWith(store, c, s, d, o.withLength));
   }
-  if (left.length) throw new QualityError(left.slice(0, 5));
+  const must = left.filter((p) => !isLayout(p));
+  if (must.length) throw new QualityError(must.slice(0, 5));
+  if (left.length) store.log("studio", `"${s.title}" keeps ${left.length} small staging flaw${left.length > 1 ? "s" : ""}: ${left.join(" ")}`.slice(0, 600), { channelId: c.id, level: "warn" });
   return s;
 }
 

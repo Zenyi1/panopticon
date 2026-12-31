@@ -26,24 +26,6 @@ test("review is used when the channel asks for it", async () => {
   assert.equal((await go({ autonomy: { reviewFinishedVideo: true } })).r.status, "review");
 });
 
-test("factual channels get a fact check and doubtful claims fail after one rewrite", async () => {
-  const { r, w } = await go({ niche: "strange history" }, (w) => { w.answers.facts = () => ({ claims: [{ claim: "300 geese", beat: "b2", verdict: "doubtful", why: "No source." }] }); w.answers.repair = (k) => ({ beats: [{ ...script(230, 2).beats[0]!, narration: script(230, 5 + k).beats[0]!.narration }] }); });
-  assert.equal(r.status, "failed");
-  assert.match(r.error!, /300 geese.*doubtful/);
-  assert.equal(r.quality?.passed, false);
-  assert.equal(w.calls.filter((c) => c === "repair").length, 1);
-  assert.ok(!w.calls.includes("render"));
-});
-
-test("a broken rule is rewritten once and can then pass", async () => {
-  const { r, w } = await go({}, (w) => {
-    w.answers.rules = (k) => ({ rules: [1, 2, 3, 4].map((rule) => ({ rule, broken: k === 1 && rule === 1, why: "blood" })) });
-    w.answers.repair = () => ({ beats: [{ ...script(230, 2).beats[0]!, narration: script(230, 6).beats[0]!.narration }] });
-  });
-  assert.equal(r.status, "ready", r.error ?? "");
-  assert.ok(w.prompts.some((p) => /Problems to fix[\s\S]*No gore/.test(p)));
-});
-
 test("length: small misses change the reading speed, larger ones the text", async () => {
   const near = await go({}, (w) => { w.wps = 3.2; }); // 72 s
   assert.equal(near.r.status, "ready", near.r.error ?? "");

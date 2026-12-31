@@ -20,21 +20,21 @@ export const script = (n = 230, salt = 1, beats = 10): Script => ({
 });
 export const good: MediaReport = { durationSec: 0, width: 1080, height: 1920, fps: 30, videoCodec: "h264", audioCodec: "aac", decodeErrors: "", lufs: -14, peakDb: -1, black: [], frozen: [], captionsSeen: 1 };
 
-export interface World { deps: StudioDeps; calls: string[]; prompts: string[]; clock: { t: number }; answers: Partial<Record<Kind, (n: number) => unknown>>; media: Partial<MediaReport>; wps: number }
-type Kind = "write" | "critique" | "revise" | "repair" | "rules" | "facts" | "ideas";
-const kindOf = (system: string): Kind => /pitch episodes/.test(system) ? "ideas" : /You write and direct/.test(system) ? "write" : /script editor/.test(system) ? "critique" : /rewriting your own/.test(system) ? "revise" : /precise corrections/.test(system) ? "repair" : /compliance/.test(system) ? "rules" : "facts";
+export interface World { deps: StudioDeps; calls: string[]; prompts: string[]; clock: { t: number }; answers: Partial<Record<Kind, (n: number, prompt: string) => unknown>>; media: Partial<MediaReport>; wps: number }
+type Kind = "write" | "critique" | "revise" | "repair" | "rules" | "facts" | "ideas" | "correct" | "shots";
+const kindOf = (system: string): Kind => /pitch episodes/.test(system) ? "ideas" : /You write and direct/.test(system) ? "write" : /script editor/.test(system) ? "critique" : /rewriting your own/.test(system) ? "revise" : /precise corrections/.test(system) ? "repair" : /You correct a finished/.test(system) ? "correct" : /staging of single shots/.test(system) ? "shots" : /compliance reviewer/.test(system) ? "rules" : "facts";
 
 export function world(): World {
   const w: World = { calls: [], prompts: [], clock: { t: Date.now() }, answers: {}, media: {}, wps: 2.75, deps: undefined as unknown as StudioDeps };
   const counts: Record<string, number> = {};
-  const usual: Record<Kind, () => unknown> = {
+  const usual: Record<Kind, (n: number, prompt: string) => unknown> = {
     write: () => script(), critique: () => ({ notes: [{ beat: "b1", problem: "flat", fix: "sharper" }] }), revise: () => script(230, 2), repair: () => ({ beats: [] }),
-    rules: () => ({ rules: [1, 2, 3, 4].map((rule) => ({ rule, broken: false, why: "fine" })) }), facts: () => ({ claims: [{ claim: "c", verdict: "correct" }] }), ideas: () => ({ ideas: [] }),
+    rules: () => ({ rules: [1, 2, 3, 4].map((rule) => ({ rule, broken: false, why: "fine" })) }), facts: () => ({ claims: [{ claim: "c", verdict: "correct" }] }), ideas: () => ({ ideas: [] }), correct: () => ({}), shots: () => ({ shots: [] }),
   };
   w.deps = {
     ask: async ({ system, prompt, schema }) => {
       const k = kindOf(system); w.calls.push(k); w.prompts.push(prompt); counts[k] = (counts[k] ?? 0) + 1;
-      return schema.parse(await (w.answers[k] ?? usual[k])(counts[k]!)) as never;
+      return schema.parse(await (w.answers[k] ?? usual[k])(counts[k]!, prompt)) as never;
     },
     chooseTraits: (_s, _c, n) => Array.from({ length: n }, () => traits),
     describeStyle: () => "STYLE GUIDE", validateScript: () => [],

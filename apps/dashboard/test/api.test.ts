@@ -40,7 +40,7 @@ const publish: any = {
 before(async () => {
   process.env.PAN_DATA_DIR = dir;
   store = new Store(join(dir, "t.db"));
-  ({ url, close } = await startDashboard({ store, port: 0, publish, brain: { chooseTraits: () => [traits], scoreVideos: () => [], rollbackPlaybook: () => { throw new Error("no"); } } as any, studio: {} as any, animation: { listStyles: () => [] } }));
+  ({ url, close } = await startDashboard({ store, port: 0, publish, brain: { chooseTraits: () => [traits], scoreVideos: () => [], rollbackPlaybook: () => { throw new Error("no"); } } as any, studio: { retryVideo: (s: Store, v: string) => Boolean(s.update("videos", { id: v, status: "failed" }, { status: "voicing", error: null })) } as any, animation: { listStyles: () => [] } }));
 });
 after(async () => { await close(); store.close(); rmSync(dir, { recursive: true }); });
 beforeEach(() => { for (const t of ["ideas", "videos", "posts", "comments", "proposals", "accounts", "metrics", "events", "settings", "playbooks"]) store.sql.exec(`DELETE FROM ${t}`); uncertain = new Set(); calls = []; failReply = false; });
@@ -211,4 +211,11 @@ test("the seed never touches the real data", () => {
   assert.throws(() => safeSeedDir(undefined)); assert.throws(() => safeSeedDir(join(ROOT, "data")), /inside the project/); assert.throws(() => safeSeedDir("/"), /inside the project/);
   const d = mkdtempSync(join(tmpdir(), "pan-seed-")); writeFileSync(join(d, "panopticon.db"), "");
   assert.throws(() => safeSeedDir(d), /did not make/); rmSync(d, { recursive: true });
+});
+
+test("trying a failed video again goes through studio, once", async () => {
+  video({ status: "failed", error: "x" });
+  assert.equal((await send("POST", "/api/videos/vid_1/retry", {})).status, 200);
+  assert.equal(store.get("videos", { id: "vid_1" })!.status, "voicing");
+  assert.equal((await send("POST", "/api/videos/vid_1/retry", {})).status, 409);
 });
