@@ -1,0 +1,18 @@
+id: see-the-maths
+name: See the Maths
+niche: visual mathematics
+brief: |
+  One surprising mathematical idea per episode, explained so the picture does the proving. Open with a question the
+  viewer gets wrong or cannot answer, build the picture step by step, and end when the answer becomes obvious.
+  Audience: curious people who stopped liking maths at school. Tone: warm, quick, never condescending.
+guardrails:
+  - Every claim must be mathematically correct; state the assumptions when a puzzle depends on them.
+  - No clickbait claims that the video does not prove.
+style: chalk-vector
+voice: { id: af_heart, speed: 1.05 }
+formats:
+  - { id: wrong-intuition, description: "Pose a question with a tempting wrong answer, let it fail visually, then show why." }
+  - { id: proof-by-picture, description: "A theorem or identity proven by one evolving diagram." }
+  - { id: everyday-maths, description: "An ordinary object or habit that hides a neat piece of maths." }
+schedule: { slots: ["15:11"] }
+hashtags: [maths, math, learnontiktok]

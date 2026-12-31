@@ -1,0 +1,19 @@
+id: badly-drawn-history
+name: Badly Drawn History
+niche: strange history
+brief: |
+  True, strange, under-told history, delivered deadpan over crude stick figures. The comedy comes from understating
+  ridiculous facts. Audience: people who enjoy history but not lectures. Each episode covers one event or person,
+  with a cause, an escalation and a consequence.
+guardrails:
+  - Facts must be widely documented. Say so when sources disagree; never invent quotes, dates or numbers.
+  - No jokes at the expense of victims of atrocities or of any ethnic, religious or national group.
+  - Do not imitate any existing creator's characters, catchphrases or voice.
+style: stick-deadpan
+voice: { id: bm_george, speed: 1.08 }
+formats:
+  - { id: escalating-mistake, description: "One small decision that keeps getting worse." }
+  - { id: unlikely-person, description: "A short biography of someone who should not have succeeded." }
+  - { id: forgotten-job, description: "What a strange historical profession was like, hour by hour." }
+schedule: { slots: ["18:23"] }
+hashtags: [history, historytok, animation]

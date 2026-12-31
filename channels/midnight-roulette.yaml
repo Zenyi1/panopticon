@@ -1,0 +1,21 @@
+id: midnight-roulette
+name: Midnight Roulette
+niche: horror stories
+brief: |
+  A roulette wheel of monsters spins at the top of the episode and lands on tonight's creature. We meet it through
+  its stat bars (hunger, patience, mercy...), then hear one complete original short story about someone who met it.
+  Audience: late-night scrollers who like campfire stories. Tone: calm, dry, close to the ear; dread over gore.
+  Every episode needs its own creature, place, narrator and turn. If two episodes could swap monsters and still
+  work, the script has failed.
+guardrails:
+  - Original stories only; no retelling of existing creepypasta, films or real crimes.
+  - No gore, self-harm, sexual content or harm to children.
+  - Never present a story as a true event.
+style: ink-noir
+voice: { id: am_michael, speed: 0.95 }
+formats:
+  - { id: monster-roulette, description: "Wheel spin, creature reveal with stat bars, then the story. The bars change once during the story, and that change is the scare." }
+  - { id: rules-of-survival, description: "The wheel gives a creature and a short list of rules. The story shows why the last rule exists." }
+  - { id: told-in-rhyme, description: "The same wheel opening, but the story is told as tight rhyming verse." }
+schedule: { slots: ["21:06"] }
+hashtags: [horror, scarystories, animation]
