@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS videos (id TEXT PRIMARY KEY, channelId TEXT NOT NULL,
   scheduledFor TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, videoId TEXT NOT NULL, channelId TEXT NOT NULL, platform TEXT NOT NULL, status TEXT NOT NULL, scheduledFor TEXT NOT NULL,
   publishedAt TEXT, externalId TEXT, url TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, UNIQUE(videoId, platform));
-CREATE TABLE IF NOT EXISTS metrics (postId TEXT NOT NULL, capturedAt TEXT NOT NULL, views INTEGER NOT NULL, likes INTEGER NOT NULL, comments INTEGER NOT NULL, shares INTEGER NOT NULL,
+CREATE TABLE IF NOT EXISTS metrics (postId TEXT NOT NULL, capturedAt TEXT NOT NULL, views INTEGER NOT NULL, likes INTEGER, comments INTEGER, shares INTEGER,
   avgWatchSec REAL, retention REAL, followersGained INTEGER, PRIMARY KEY(postId, capturedAt));
 CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, postId TEXT NOT NULL, channelId TEXT NOT NULL, platform TEXT NOT NULL, externalId TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL,
   status TEXT NOT NULL, suggestedReply TEXT, reply TEXT, reason TEXT, createdAt TEXT NOT NULL, UNIQUE(platform, externalId));

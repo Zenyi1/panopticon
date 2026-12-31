@@ -116,7 +116,8 @@ export interface Post {
 }
 
 export interface MetricSnapshot {
-  postId: string; capturedAt: string; views: number; likes: number; comments: number; shares: number;
+  postId: string; capturedAt: string; views: number;
+  likes: number | null; comments: number | null; shares: number | null;
   /** null when the platform does not report it */
   avgWatchSec: number | null; retention: number | null; followersGained: number | null;
 }
