@@ -1,0 +1,62 @@
+import type { WordTiming } from "@pan/core";
+import { clamp } from "./math.ts";
+
+const letters = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/** "stairs +0.5" -> { phrase: "stairs", plus: 0.5 } */
+export const parseCue = (s: string) => {
+  const m = s.match(/^(.*?)(?:\s*([+-]\d*\.?\d+)\s*s?)?$/s)!;
+  return m[1]!.trim() ? { phrase: m[1]!.trim(), plus: m[2] ? clamp(Number(m[2]), -10, 10) : 0 } : { phrase: s, plus: 0 };
+};
+/** Where the phrase starts, as a word index, matching whole words from the left. -1 when absent. */
+const findWords = (words: string[], phrase: string) => {
+  const want = letters(phrase), L = words.map(letters);
+  if (!want) return -1;
+  for (let i = 0; i < L.length; i++) {
+    if (!L[i]) continue;
+    let acc = "";
+    for (let j = i; j < L.length && acc.length < want.length; j++) acc += L[j];
+    if (acc === want || (acc.startsWith(want) && want.length >= 4)) return i;
+  }
+  return -1;
+};
+export const cueInNarration = (narration: string, cue: string) => findWords(narration.split(/[\s—–-]+/), parseCue(cue).phrase) >= 0 || findWords(narration.split(/\s+/), parseCue(cue).phrase) >= 0;
+
+export type At = number | string;
+/** Visit every cue in params: any property called `at` or ending in `At`. */
+const isCue = (k: string) => k === "at" || k.endsWith("At") || k === "until" || k === "draw" || k === "lightning";
+export const walkCues = (v: unknown, f: (cue: At, path: string) => void, path = "params"): void => {
+  if (Array.isArray(v)) v.forEach((x, i) => walkCues(x, f, `${path}[${i}]`));
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) {
+    if (isCue(k) && (typeof x === "string" || typeof x === "number")) f(x, `${path}.${k}`);
+    else if (isCue(k) && Array.isArray(x)) x.forEach((c, i) => { if (typeof c === "string") f(c, `${path}.${k}[${i}]`); }); // number pairs are positions
+    else walkCues(x, f, `${path}.${k}`);
+  }
+};
+/** Turns cues into seconds from the start of the shot. Numbers are fractions of the shot; text is spoken words. */
+export const cueResolver = (dur: number, words: WordTiming[], narration: string, params: unknown) => {
+  const memo = new Map<string, number>();
+  const texts: string[] = [];
+  walkCues(params, (c) => { if (typeof c === "string" && !texts.includes(c)) texts.push(c); });
+  const nar = narration.split(/\s+/);
+  return (at: At | undefined, fallback = 0): number => {
+    if (at === undefined) return fallback * dur;
+    if (typeof at === "number") return clamp(at) * dur;
+    const hit = memo.get(at);
+    if (hit !== undefined) return hit;
+    const { phrase, plus } = parseCue(at);
+    let t: number;
+    const i = findWords(words.map((w) => w.text), phrase);
+    if (i >= 0) t = words[i]!.start;
+    else {
+      const j = findWords(nar, phrase);
+      if (j >= 0) {
+        const f = nar.slice(0, j).join(" ").length / Math.max(1, narration.length);
+        const a = words[0]?.start ?? 0, b = words[words.length - 1]?.end ?? dur;
+        t = a + f * (b - a);
+      } else t = (dur * (texts.indexOf(at) + 1)) / (texts.length + 1.5); // still previews have no narration
+    }
+    t = clamp(t + plus, 0, dur);
+    memo.set(at, t);
+    return t;
+  };
+};
