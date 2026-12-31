@@ -1,0 +1,96 @@
+import { Script, type ChannelConfig, type Idea, type Store, type Video } from "@pan/core";
+import { z } from "zod";
+import type { StudioDeps } from "./deps.ts";
+import { critiquePrompt, repairPrompt, revisePrompt, writePrompt, type WriteContext } from "./prompts.ts";
+import { applyPatch, holdOf, lengthRange, narrationOf, pace, predictSeconds, spokenWords, type Patch } from "./text.ts";
+
+/** Something about the content itself is not good enough. Handled by a rewrite, not by trying the same thing again. */
+export class QualityError extends Error { constructor(readonly reasons: string[]) { super(reasons.join("; ")); } }
+
+const LLM = { timeoutMs: 900_000 };
+const MAX_REPAIRS = 3;
+const Beat = Script.shape.beats.element;
+const PatchSchema = z.object({ title: z.string().max(100).optional(), description: z.string().optional(), remove: z.array(z.string()).default([]), beats: z.array(Beat.extend({ after: z.string().optional() })).default([]) });
+const Notes = z.object({ notes: z.array(z.object({ beat: z.string().default("whole script"), problem: z.string(), fix: z.string() })).max(12) });
+
+export async function writeContext(store: Store, c: ChannelConfig, video: Video, d: StudioDeps): Promise<WriteContext> {
+  const idea: Idea | undefined = video.ideaId ? store.get("ideas", { id: video.ideaId }) : undefined;
+  const seconds = lengthRange(c), wps = pace(store, c), span = seconds.max - seconds.min;
+  const recent = previousScripts(store, c.id, video.id).slice(0, 6);
+  return {
+    channel: c, traits: video.traits, idea: { title: idea?.title ?? video.title, premise: idea?.premise ?? "", feedback: idea?.feedback ?? null },
+    rules: store.latestPlaybook(c.id)?.rules ?? "", styleGuide: await d.describeStyle(c.style), recent, seconds,
+    // aim for the middle, leaving room for the pauses a script asks for
+    words: { min: Math.ceil((seconds.min + span * 0.2) * wps), max: Math.floor((seconds.max - span * 0.25) * wps) },
+  };
+}
+
+/** Scripts of this channel that a viewer may see or have seen, newest first. */
+export const previousScripts = (store: Store, channelId: string, except: string): { title: string; script: Script }[] =>
+  store.list("videos", { channelId }, { orderBy: "createdAt", desc: true, limit: 200 })
+    .filter((v) => v.id !== except && v.script && v.status !== "failed" && v.status !== "rejected").map((v) => ({ title: v.title, script: v.script! }));
+
+export function tidy(s: Script, c: ChannelConfig): Script {
+  const tag = (t: string) => t.replace(/^#+/, "").replace(/\s+/g, "").toLowerCase();
+  return {
+    ...s, title: s.title.trim(), description: s.description.trim(),
+    hashtags: [...new Set([...c.hashtags, ...(s.hashtags ?? [])].map(tag).filter(Boolean))].slice(0, 8),
+    beats: s.beats.map((b) => ({ ...b, narration: b.narration.replace(/\s+/g, " ").trim(), holdSeconds: b.holdSeconds ?? 0 })),
+  };
+}
+
+/** Everything a script must satisfy before it is worth narrating. */
+export async function problemsWith(store: Store, c: ChannelConfig, s: Script, d: StudioDeps): Promise<string[]> {
+  const out = [...await d.validateScript(c.style, s)], ids = new Set<string>();
+  for (const b of s.beats) {
+    if (!/\p{L}|\p{N}/u.test(b.narration)) out.push(`beat ${b.id}: narration is empty; every beat must say something`);
+    if (/[[\]*_#]|\((?:pause|beat|music|sfx|silence|laughs?)[^)]*\)|\p{Extended_Pictographic}/iu.test(b.narration)) out.push(`beat ${b.id}: narration contains markup or stage directions; it must be only what is spoken`);
+    if (spokenWords(b.narration, c.language) > 55) out.push(`beat ${b.id}: too long for one shot; split it`);
+    if (ids.has(b.id) && !out.some((p) => p.includes("used twice"))) out.push(`beat id ${b.id} is used twice`);
+    ids.add(b.id);
+  }
+  if (holdOf(s) > 10) out.push(`holds add up to ${holdOf(s).toFixed(1)} s of silence; keep them under 10 s in total`);
+  const { min, max } = lengthRange(c), sec = predictSeconds(store, c, s);
+  if (sec < min + 1 || sec > max - 1) out.push(lengthProblem(store, c, s, sec));
+  return out;
+}
+
+/** Says exactly how many words to add or cut, aiming at the middle of the range. */
+export function lengthProblem(store: Store, c: ChannelConfig, s: Script, seconds: number): string {
+  const { min, max } = lengthRange(c), goal = (min + max) / 2, now = spokenWords(narrationOf(s), c.language);
+  const n = Math.max(3, Math.round(Math.abs(goal - seconds) * pace(store, c)));
+  return seconds < goal ? `the video would run ${seconds.toFixed(0)} s but must be ${min.toFixed(0)} to ${max.toFixed(0)} s: it has ${now} spoken words, add about ${n}, by adding a concrete development, not padding`
+    : `the video would run ${seconds.toFixed(0)} s but must be ${min.toFixed(0)} to ${max.toFixed(0)} s: it has ${now} spoken words, cut about ${n}`;
+}
+
+export async function repair(store: Store, c: ChannelConfig, x: WriteContext, script: Script, problems: string[], d: StudioDeps): Promise<Script> {
+  let s = script, left = problems;
+  for (let i = 0; i < MAX_REPAIRS && left.length; i++) {
+    const p = await d.ask({ ...repairPrompt(x, s, left.slice(0, 25)), schema: PatchSchema, ...LLM });
+    s = tidy(applyPatch(s, p as Patch), c);
+    left = await problemsWith(store, c, s, d);
+  }
+  if (left.length) throw new QualityError(left.slice(0, 5));
+  return s;
+}
+
+export type Draft = { script: Script; stage: "written" | "reviewed"; notes?: string[] };
+/**
+ * Write, have an independent editor tear it apart, revise, then fix technical problems.
+ * `save` keeps each step so a crash does not pay for the same call twice.
+ */
+export async function writeScript(store: Store, c: ChannelConfig, video: Video, d: StudioDeps, saved: Draft | undefined, save: (draft: Draft) => void): Promise<Script> {
+  const x = await writeContext(store, c, video, d);
+  let draft = saved;
+  if (!draft) save(draft = { stage: "written", script: tidy(await d.ask({ ...writePrompt(x), schema: Script, ...LLM }), c) });
+  if (draft.stage === "written" && !draft.notes) {
+    const { notes } = await d.ask({ ...critiquePrompt(x, draft.script), schema: Notes, ...LLM });
+    save(draft = { ...draft, notes: notes.map((n) => `${n.beat}: ${n.problem} Fix: ${n.fix}`) });
+  }
+  if (draft.stage === "written") {
+    const technical = await problemsWith(store, c, draft.script, d);
+    if (draft.notes!.length || technical.length) draft = { ...draft, script: tidy(await d.ask({ ...revisePrompt(x, draft.script, draft.notes!, technical), schema: Script, ...LLM }), c) };
+    save(draft = { ...draft, stage: "reviewed" });
+  }
+  return repair(store, c, x, draft.script, await problemsWith(store, c, draft.script, d), d);
+}

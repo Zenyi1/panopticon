@@ -9,7 +9,7 @@ const channel = (over: object = {}) => ChannelConfig.parse({
   schedule: { slots: ["21:00"], timezone: "America/New_York" }, ...over });
 const traits = { format: "f", hookType: "h", topicCluster: "t", pacing: "fast" as const, endingType: "e" };
 
-function setup(at = "2027-01-04T12:00:00Z", c = channel()) {
+function setup(at = "2027-01-04T12:00:00Z", c = channel(), more: ChannelConfig[] = []) {
   const store = new Store(":memory:"); let t = new Date(at); const calls: string[] = [];
   const mk = (o: Partial<Idea> = {}): Idea => store.insert("ideas", { id: newId("i"), channelId: c.id, title: "T", premise: "P", traits, source: "system", status: "proposed",
     decidedBy: null, feedback: null, plannedFor: null, createdAt: t.toISOString(), decidedAt: null, ...o });
@@ -22,6 +22,7 @@ function setup(at = "2027-01-04T12:00:00Z", c = channel()) {
         return s.insert("videos", { id: newId("v"), channelId: ch.id, ideaId, status: "scripting", title: "T", script: null, traits, playbookVersion: 1, filePath: null, thumbnailPath: null,
           durationSec: null, quality: null, error: null, attempts: 0, scheduledFor: null, createdAt: iso, updatedAt: iso }) as Video;
       },
+      canProduce: () => true,
       async produceVideo(s, _c, id) { calls.push("produce"); s.update("videos", { id }, { status: "ready" }); return s.get("videos", { id })!; },
     },
     publish: {
@@ -34,7 +35,7 @@ function setup(at = "2027-01-04T12:00:00Z", c = channel()) {
     },
     brain: { ensurePlaybook: () => ({}) as never, async learn() { calls.push("learn"); return null; }, async triageComments() { calls.push("triage"); } },
   };
-  const r = new Runner(store, parts, () => [c], () => t);
+  const r = new Runner(store, parts, () => [c, ...more], () => t);
   return { store, r, calls, mk, set: (s: string) => { t = new Date(s); }, tick: async () => { await r.tick(); await r.idle(); } };
 }
 
@@ -88,4 +89,15 @@ test("a post missed by hours moves instead of bursting; a slightly late one stay
 test("one failing part does not stop the rest", async () => {
   const x = setup(); x.r.parts.studio.proposeIdeas = async () => { throw new Error("boom"); }; await x.tick();
   assert.ok(x.calls.includes("publish")); assert.ok(x.store.list("events", { level: "error" })[0]!.message.includes("boom"));
+});
+
+test("a video waiting to retry holds back its own channel only", async () => {
+  const x = setup(undefined, channel(), [channel({ id: "c2" })]);
+  x.mk({ status: "approved", decidedAt: "2027-01-04T00:00:00Z" });
+  const stuck = x.r.parts.studio.createVideoFromIdea(x.store, channel(), x.store.list("ideas")[0]!.id);
+  x.mk({ channelId: "c2", status: "approved", decidedAt: "2027-01-04T00:00:00Z" });
+  x.r.parts.studio.canProduce = (_s, id) => id !== stuck.id;
+  await x.r.produceNext();
+  assert.equal(x.store.get("videos", { id: stuck.id })!.status, "scripting");
+  assert.equal(x.store.list("videos", { channelId: "c2" }).length, 1);
 });

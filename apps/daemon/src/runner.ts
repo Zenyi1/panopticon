@@ -11,6 +11,8 @@ export interface Parts {
   studio: {
     proposeIdeas(s: Store, c: ChannelConfig, n: number): Promise<Idea[]>;
     createVideoFromIdea(s: Store, c: ChannelConfig, ideaId: string): Video;
+    /** false while a video waits to retry, or another process is working on it */
+    canProduce(s: Store, videoId: string): boolean;
     produceVideo(s: Store, c: ChannelConfig, videoId: string): Promise<Video>;
   };
   publish: {
@@ -120,6 +122,8 @@ export class Runner {
     const t = this.clock().getTime(), soon = t + PRODUCE_AHEAD_H * HOUR;
     for (const c of this.active()) {
       const unfinished = this.store.list("videos", { channelId: c.id, status: [...WORKING] }, { orderBy: "createdAt" })[0];
+      // Waiting to retry: this channel waits too (starting more would hit the same outage), but others carry on.
+      if (unfinished && !this.parts.studio.canProduce(this.store, unfinished.id)) continue;
       if (unfinished) { jobs.push({ c, due: 0, run: () => this.parts.studio.produceVideo(this.store, c, unfinished.id) }); continue; }
       const start = (idea: Idea, due: number) => jobs.push({ c, due, run: async () => {
         const v = this.parts.studio.createVideoFromIdea(this.store, c, idea.id);
