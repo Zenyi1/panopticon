@@ -5,7 +5,7 @@ import type { StudioDeps } from "./deps.ts";
 import { applyFixes, toPlace } from "./places.ts";
 import { correctPrompt, flagText, type Flag } from "./prompts.ts";
 import { lengthRange, predictSeconds } from "./text.ts";
-import { accepted, viewingKey, watch, type Viewing } from "./viewer.ts";
+import { accepted, unspoiled, viewingKey, watch, type Viewing } from "./viewer.ts";
 import { isLayout, problemsWith, repair, writeContext } from "./write.ts";
 
 export const MAX_ROUNDS = 3;
@@ -53,6 +53,13 @@ export async function settle(store: Store, c: ChannelConfig, video: Video, scrip
     if (state.get().watched?.key !== viewingKey(c, video.traits, s)) state.save({ watched: await watch(c, video.traits, s, d) });
     const seen = state.get().watched!, viewed = state.get().lenient && !seen.blocked ? accepted(seen) : seen.checks;
     if (viewed.some((x) => !x.passed)) return { script: s, checks: [...similar, ...viewed], outcome: "ending" };
+    const quiet = unspoiled(seen, s);
+    if (quiet !== s) {
+      state.say(`The title or description of "${s.title}" gave the answer away; now "${quiet.title}": ${quiet.description}`);
+      state.keep(quiet);
+      s = quiet;
+      continue;
+    }
     if (state.get().judged?.key !== key) state.save({ judged: { key, ...await judge(c, s, d) } });
     const { checks, flags } = state.get().judged!, all = [...similar, ...viewed, ...checks];
     if (!flags.length) return { script: s, checks: all, outcome: "ok" };

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Script } from "@pan/core";
 import { MAX_HOOK_WORDS, opensWith } from "../src/hooks.ts";
-import { explainerProblems, isExplainer, type Planned } from "../src/explainer.ts";
+import { explainerProblems, givesAway, isExplainer, type Planned } from "../src/explainer.ts";
 import { createVideoFromIdea, produceVideo, proposeIdeas } from "../src/index.ts";
 import { pickPrompt } from "../src/prompts.ts";
 import { problemsWith } from "../src/write.ts";
@@ -170,3 +170,22 @@ test("a true story may close on a dry line after its peak; a made-up one may not
   const story = await go(small); assert.equal(story.r.status, "failed"); assert.equal(count(story.w, "explain"), 0);
 });
 test("the picker sees what a scroller would: words, picture and sound", () => assert.match(pickPrompt([hooks[0]!]).prompt, /You hear: .*\n.*You see: p0\n.*Sound: s0/));
+test("explainers: a title or description never tells the answer", async () => {
+  const plan = { ...explained().plan!, question: { text: "How many of 16 squares go in pairs?", beats: [] }, answer: { text: "No, only 6 pairs", because: "x", beats: [] } };
+  for (const t of ["Two missing corners make this chocolate bar impossible", "Why you can’t snap this bar", "You only get 6 pairs"]) assert.ok(givesAway(t, plan), t);
+  for (const t of ["Can you snap this bar into pairs?", "Is this chocolate bar impossible?", "16 squares, two bites, one puzzle"]) assert.equal(givesAway(t, plan), null, t);
+  const s = explained(), p = await problemsWith(store(), channel(maths), { ...s, title: "This is impossible" }, world().deps);
+  assert.ok(p.some((x) => /title gives the answer away \("impossible"\)/.test(x))); assert.ok(!(await problems({ ...script(), title: "This is impossible" })).length);
+});
+test("a giveaway only a reader notices is reworded before the facts are checked, without another viewing", async () => {
+  const { r, w } = await go((w) => { explains(w); w.answers.child = () => ({ answer: true, reason: true, why: "y", spoilsTitle: true, title: "Which pizza would you pick?", spoilsDescription: true, description: "It can't be the small one." }); }, maths);
+  assert.equal(r.status, "ready", r.error ?? ""); assert.equal(r.title, "Which pizza would you pick?"); assert.equal(r.script!.title, r.title);
+  assert.equal(r.script!.description, "d", "a replacement that gives it away too is not used");
+  assert.deepEqual([count(w, "watch"), count(w, "facts")], [1, 1]); assert.match(promptOf(w, "facts"), /Which pizza would you pick/);
+});
+test("words and pictures must agree, and horror puts what is in front in front", async () => {
+  const horror = await go(() => {}), calm = await go(explains, maths);
+  assert.match(promptOf(horror.w, "write"), /said and what is drawn must agree/); assert.match(promptOf(calm.w, "write"), /said and what is drawn must agree/);
+  const sys = (w: World) => w.systems.find((x) => /You write and direct/.test(x))!;
+  assert.match(sys(horror.w), /drawn in front/); assert.doesNotMatch(sys(calm.w), /drawn in front/);
+});

@@ -41,6 +41,18 @@ function pictures(params: Record<string, unknown>): Shape[][] {
 const belongs = (shape: Shape, id: string) => typeof shape.id === "string" && (shape.id === id || shape.id.startsWith(`${id}-`));
 const says = (text: string, word: string) => { const stem = (w: string) => w.replace(/(ies|es|s)$/, ""); const t = new Set(words(text).map(stem)); return words(word).every((w) => t.has(stem(w))); };
 
+const VERDICT = /\b(impossible|unsolvable|can[’']?t|cannot|can not|won[’']?t|never|no way|always|doesn[’']?t work)\b/i;
+/**
+ * A title or description that already tells the answer: a verdict in place of a question, or a number that only the answer has.
+ * Subtler giveaways are caught by the judge who marks the viewer's answer.
+ */
+export function givesAway(text: string, plan: Plan): string | null {
+  const verdict = text.split(/(?<=[.!?])\s+/).filter((x) => !/\?\s*$/.test(x)).map((x) => VERDICT.exec(x)?.[0]).find(Boolean);
+  if (verdict) return verdict;
+  const asked = new Set<string>(words(plan.question.text)), told: string[] = words(text), number = (words(plan.answer.text) as string[]).find((w) => /\d/.test(w) && !asked.has(w) && told.includes(w));
+  return number ?? null;
+}
+
 /** What breaks the simple shape, in words the writer can act on. */
 export function explainerProblems(c: ChannelConfig, s: Planned): string[] {
   if (!isExplainer(c)) return [];
@@ -49,6 +61,11 @@ export function explainerProblems(c: ChannelConfig, s: Planned): string[] {
   if (!plan) return [...out, 'the plan is missing: return "plan" with the question, the steps, the answer and the objects'];
   if (!plan.steps.length || plan.steps.length > MAX_STEPS) out.push(`the plan has ${plan.steps.length} steps; it must have 1 to ${MAX_STEPS}. Drop a step or find a simpler reason, do not squeeze two into one`);
   for (const p of plan.steps) if (spokenWords(p.name, c.language) > MAX_STEP_WORDS) out.push(`plan step "${p.name}" is not one step: say it in at most ${MAX_STEP_WORDS} words`);
+
+  for (const [what, text] of [["title", s.title], ["description", s.description]] as const) {
+    const told = givesAway(text, plan);
+    if (told) out.push(`the ${what} gives the answer away ("${told}"): name the thing and the puzzle, as a question or a dare, and leave the answer to the video`);
+  }
 
   // question, steps and answer must follow each other and cover every beat once
   const parts = [{ name: "question", beats: plan.question.beats }, ...plan.steps.map((p, i) => ({ name: `step ${i + 1}`, beats: p.beats })), { name: "answer", beats: plan.answer.beats }]

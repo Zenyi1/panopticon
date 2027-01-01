@@ -3,7 +3,7 @@ import type { ChannelConfig, Script, Traits } from "@pan/core";
 import { z } from "zod";
 import type { Check } from "./checks.ts";
 import type { StudioDeps } from "./deps.ts";
-import { isExplainer, type Planned } from "./explainer.ts";
+import { givesAway, isExplainer, type Planned } from "./explainer.ts";
 import { childPrompt, explainPrompt, needsFacts, viewerPrompt } from "./prompts.ts";
 import { hashOf } from "./text.ts";
 
@@ -16,7 +16,13 @@ export interface Viewing {
   key: string; checks: Check[]; /** for the writer, when something fails */ notes: string[];
   /** too unclear to publish even when no rewrite is left */ blocked: boolean;
   /** how badly it was followed, to choose between drafts; 0 is perfect */ trouble: number;
+  /** wording that no longer gives the answer away, with the wording it replaces */ retitle?: { title?: [was: string, now: string]; description?: [was: string, now: string] };
 }
+/** Applies that wording where the old one still stands. */
+export const unspoiled = (v: Viewing, s: Script): Script => {
+  const pick = (k: "title" | "description") => v.retitle?.[k]?.[0] === s[k] ? v.retitle[k]![1] : s[k], title = pick("title"), description = pick("description");
+  return title === s.title && description === s.description ? s : { ...s, title, description };
+};
 /** An explanation that still loses a viewer here is not published, however often it was rewritten. */
 const BLOCKING_LOST = 2;
 /** With no rewrite left, a small flaw in an explanation is written down instead of stopping the channel. */
@@ -51,13 +57,17 @@ export async function watch(c: ChannelConfig, t: Traits, s: Planned, d: StudioDe
   ];
   const swipe = v.swipe ? `Would swipe away at ${v.swipe.beat}: ${v.swipe.why}` : "Would watch to the end.";
   const checks: Check[] = [{ name: "Ending", passed: !faults.length, detail: `A first-time viewer says: "${v.ending}" ${faults.length ? `Problem: ${faults.join("; ")}. ${v.problem} ` : ""}${swipe}`.replace(/\s+/g, " ") }];
-  let blocked = faults.length > 0, trouble = faults.length * 3;
+  let retitle: Viewing["retitle"], blocked = faults.length > 0, trouble = faults.length * 3;
   const notes = faults.length ? [`The ending fails. Someone who saw it once, asked what happened at the end, said: "${v.ending}" Faults: ${faults.join("; ")}. ${v.problem} Rebuild the climax and whatever has to lead up to it: one big visible action, said plainly in the narration as it happens, then a last line that closes the story.`] : [];
   if (explains) {
     const said = child ? `${v.answer.trim()} Why: ${v.because.trim() || "no idea"}` : v.explain;
-    const Right = z.object({ correct: z.boolean(), why: z.string() }), Both = z.object({ answer: z.boolean(), reason: z.boolean(), why: z.string() });
+    const Right = z.object({ correct: z.boolean(), why: z.string() }), Both = z.object({ answer: z.boolean(), reason: z.boolean(), why: z.string(), spoilsTitle: z.boolean().default(false), spoilsDescription: z.boolean().default(false), title: z.string().max(100).default(""), description: z.string().default("") });
     const right = child ? v.answer.trim() && v.because.trim()
-      ? await d.ask({ ...childPrompt(s, s.plan, v.answer, v.because), schema: Both, timeoutMs: 900_000 }).then((r) => ({ correct: r.answer && r.reason, why: `${r.answer ? "" : "Wrong answer. "}${r.reason ? "" : "No real reason. "}${r.why}` }))
+      ? await d.ask({ ...childPrompt(s, s.plan, v.answer, v.because), schema: Both, timeoutMs: 900_000 }).then((r) => {
+        const safe = (spoils: boolean, was: string, now: string): [string, string] | undefined => spoils && now.trim() && now.trim() !== was && !(s.plan && givesAway(now, s.plan)) ? [was, now.trim()] : undefined;
+        retitle = { title: safe(r.spoilsTitle, s.title, r.title), description: safe(r.spoilsDescription, s.description, r.description) };
+        return { correct: r.answer && r.reason, why: `${r.answer ? "" : "Wrong answer. "}${r.reason ? "" : "No real reason. "}${r.why}` };
+      })
       : { correct: false, why: "The viewer could not say both the answer and the reason." } : v.explain.trim() ? await d.ask({ ...explainPrompt(c, s, v.explain), schema: Right, timeoutMs: 900_000 }) : { correct: false, why: "The viewer could not say it at all." };
     const lost = v.lost.map((l) => `${l.beat}: ${l.why}`), clear = right.correct && lost.length <= maxLost(c);
     const hard = v.hard.map((l) => `${l.beat}: ${l.why}`);
@@ -70,5 +80,5 @@ export async function watch(c: ChannelConfig, t: Traits, s: Planned, d: StudioDe
     if (notes.length) notes.push(...hard.map((l) => `${l} (the viewer followed, but had to work for it)`));
   }
   if (notes.length && v.swipe) notes.push(`${v.swipe.beat}: that viewer would have swiped away here: ${v.swipe.why}`);
-  return { key: viewingKey(c, t, s), checks, notes, blocked, trouble };
+  return { key: viewingKey(c, t, s), checks, notes, blocked, trouble, retitle };
 }
