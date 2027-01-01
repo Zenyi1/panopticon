@@ -4,6 +4,8 @@ niche: visual mathematics
 brief: |
   One surprising mathematical idea per episode, explained so the picture does the proving. Open with a question the
   viewer gets wrong or cannot answer, build the picture step by step, and end when the answer becomes obvious.
+  Keep it simple: one question, one picture, at most three steps, everyday words, no side results. A bright
+  twelve-year-old hearing it once should be able to explain the answer to a friend.
   Audience: curious people who stopped liking maths at school. Tone: warm, quick, never condescending.
 guardrails:
   - Every claim must be mathematically correct; state the assumptions when a puzzle depends on them.
@@ -14,5 +16,6 @@ formats:
   - { id: wrong-intuition, description: "Pose a question with a tempting wrong answer, let it fail visually, then show why." }
   - { id: proof-by-picture, description: "A theorem or identity proven by one evolving diagram." }
   - { id: everyday-maths, description: "An ordinary object or habit that hides a neat piece of maths." }
+targetSeconds: { min: 62, max: 75 }
 schedule: { slots: ["15:11"] }
 hashtags: [maths, math, learnontiktok]

@@ -3,11 +3,23 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/server/index.ts" },
+  "exports": {
+    ".": "./src/server/index.ts"
+  },
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch",
     "start": "node --import tsx src/server/cli.ts",
     "seed": "node --import tsx src/dev/seed.ts"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "^0.7.36",
+    "@astryxdesign/theme-matcha": "^0.7.36",
+    "@astryxdesign/theme-neutral": "^0.7.36",
+    "@astryxdesign/theme-stone": "^0.7.36",
+    "@stylexjs/stylex": "^0.19.2"
+  },
+  "devDependencies": {
+    "@astryxdesign/cli": "^0.7.36"
   }
 }

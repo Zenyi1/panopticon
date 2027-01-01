@@ -2,6 +2,7 @@
 A local system that runs many animated short-video channels: ideas, scripts, voice, animation, posting, comments and learning.
 
 Commands: `npm run typecheck`, `npm test`. Read `docs/CONTRACTS.md` before changing anything that crosses packages.
+Dashboard UI uses Astryx (Meta): load the `astryx-project` skill before touching `apps/dashboard/src/web`.
 
 ## How work is split
 The main session is the orchestrator. It owns `packages/core`, `docs/CONTRACTS.md`, `channels/`, `apps/daemon` and git.

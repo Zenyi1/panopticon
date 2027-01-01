@@ -51,6 +51,11 @@ export const SceneSpec = z.object({
 });
 export type SceneSpec = z.infer<typeof SceneSpec>;
 
+/** How a line is spoken. Omitted = the channel's normal voice. */
+export const DELIVERIES = ["neutral", "hushed", "ominous", "urgent", "shocked", "excited", "deadpan", "warm", "curious"] as const;
+/** What the music does under a line. Omitted = carry on from the previous beat. */
+export const MOODS = ["none", "dread", "tension", "chase", "sneaky", "playful", "curious", "driving", "wonder", "triumph", "sad"] as const;
+
 export const Script = z.object({
   title: z.string().max(100),
   description: z.string(),
@@ -61,6 +66,8 @@ export const Script = z.object({
     narration: z.string(),
     scene: SceneSpec,
     holdSeconds: z.number().min(0).max(5).default(0),
+    delivery: z.enum(DELIVERIES).optional(),
+    music: z.object({ mood: z.enum(MOODS), energy: z.number().min(0).max(1).default(0.5) }).optional(),
   })).min(1),
 });
 export type Script = z.infer<typeof Script>;
