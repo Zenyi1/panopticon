@@ -45,15 +45,30 @@ function connected(store: Store, a: Account, patch: { handle: string | null; met
 }
 
 // ---------------------------------------------------------------- sign-in (YouTube, Instagram)
+/** The one return address of a hosted copy, or null when this copy runs on the owner's computer. */
+export function hostedReturnAddress(): string | null {
+  const raw = process.env.PAN_PUBLIC_URL?.trim();
+  if (!raw) return null;
+  const u = URL.canParse(raw) ? new URL(raw) : null;
+  if (!u || u.protocol !== "https:" || u.username || u.password || u.pathname !== "/" || /[?#]/.test(raw)) throw new Error("PAN_PUBLIC_URL must be an https address without a path, such as https://pan.example.com");
+  return `${u.origin}/connect/return`;
+}
+function checkReturnAddress(redirectUri: string) {
+  const hosted = hostedReturnAddress();
+  if (hosted) { if (redirectUri !== hosted) throw new Error(`On a server the return address must be ${hosted}. Start the sign-in from the dashboard.`); return; }
+  const r = new URL(redirectUri);
+  if (r.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(r.hostname)) throw new Error("The return address must be on this computer");
+}
 /**
- * Step 1: returns the address the owner has to open. `redirectUri` must be a loopback address the caller listens on.
- * Google accepts any port on 127.0.0.1. Meta wants http://localhost and the app in development mode.
+ * Step 1: returns the address the owner has to open.
+ * On the owner's computer `redirectUri` must be a loopback address the caller listens on: Google accepts any port on
+ * 127.0.0.1 (Desktop app client), Meta wants http://localhost and the app in development mode.
+ * With PAN_PUBLIC_URL set it must be exactly `hostedReturnAddress()`, registered with Google (Web application client) and Meta.
  * Instagram needs `handle`, because one Facebook login can give access to several Instagram accounts.
  */
 export function beginConnection(store: Store, channelId: string, platform: Platform, o: { redirectUri: string; handle?: string }, deps: Deps = {}): { url: string; state: string } {
   const e = env(deps), a = account(store, channelId, platform), apps = readSecrets().apps;
-  const r = new URL(o.redirectUri);
-  if (r.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(r.hostname)) throw new Error("The return address must be on this computer");
+  checkReturnAddress(o.redirectUri);
   const state = randomBytes(32).toString("base64url"), verifier = randomBytes(48).toString("base64url"), handle = o.handle?.trim().replace(/^@/, "").toLowerCase();
   let url: string;
   if (a.route === "youtube_api") {
@@ -83,6 +98,7 @@ export async function completeConnection(store: Store, q: { state?: string | nul
   const p = updateSecrets((s) => { const x = q.state && Object.hasOwn(s.pending, q.state) ? s.pending[q.state] : undefined; if (x) delete s.pending[q.state!]; return x; });
   if (!p || Date.parse(p.expiresAt) < e.now().getTime()) throw new Error("This sign-in was not started here, or took longer than ten minutes. Start again.");
   if (q.error || !q.code) throw new Error("The sign-in was cancelled.");
+  checkReturnAddress(p.redirectUri);
   const a = account(store, p.channelId, p.platform);
   try {
     if (p.verifier) return await finishYouTube(store, a, q.code, p.redirectUri, p.verifier, deps);

@@ -4,6 +4,6 @@ export { syncMetrics, syncComments, sendReply } from "./sync.ts";
 export { manualSteps } from "./copy.ts";
 export {
   savedApps, saveGoogleApp, saveMetaApp, saveBufferKey, listBufferChannels, connectBufferChannel,
-  beginConnection, completeConnection, connectInstagramToken, connectionStatus, type AppName, type BufferChannel,
+  beginConnection, completeConnection, hostedReturnAddress, connectInstagramToken, connectionStatus, type AppName, type BufferChannel,
 } from "./connect.ts";
 export type { Deps } from "./http.ts";

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { chmodSync, chownSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { beginConnection, bufferSlotsLeft, completeConnection, connectBufferChannel, connectionStatus, ensureAccounts, saveBufferKey, setRoute } from "../src/index.ts";
+import { beginConnection, bufferSlotsLeft, completeConnection, connectBufferChannel, connectionStatus, ensureAccounts, hostedReturnAddress, saveBufferKey, setRoute } from "../src/index.ts";
 import { GOOGLE_SCOPES } from "../src/google.ts";
 import { readSecrets, redact, updateSecrets } from "../src/secrets.ts";
 import { channel, connect, fakeFetch, json, minutes, setup } from "./helpers.ts";
@@ -52,6 +55,45 @@ test("instagram sign-in picks the named account and notes when it ends", async (
   const done = await go("@door");
   assert.equal(done.meta.igUserId, "2"); assert.equal(done.meta.connectionEndsAt, new Date(end * 1000).toISOString());
   assert.equal(readSecrets().tokens[a.id]!.access, "EAApage-two");
+});
+const hostedEnv = (t: { after: (f: () => void) => void }, url = "https://pan.example.com") => { process.env.PAN_PUBLIC_URL = url; t.after(() => { delete process.env.PAN_PUBLIC_URL; }); };
+test("on a server only the public return address is accepted", async (t) => {
+  const s = setup(["youtube", "instagram"]); connect(s.store, "youtube", {});
+  const begin = (redirectUri: string) => beginConnection(s.store, "test-channel", "youtube", { redirectUri });
+  const local = begin(redirectUri);
+  hostedEnv(t);
+  await assert.rejects(completeConnection(s.store, { state: local.state, code: "c" }, google()), /return address must be/);
+  const good = "https://pan.example.com/connect/return";
+  for (const bad of [redirectUri, "http://localhost:4400/connect/return", "http://pan.example.com/connect/return", `${good}/`, `${good}?a=1`, `${good}#x`, "https://pan.example.com:8443/connect/return", "https://pan.example.com.evil.example/connect/return", "https://pan.example.com@evil.example/connect/return", "https://pan.example.com/other"])
+    assert.throws(() => begin(bad), /return address must be/, bad);
+  const { url, state } = begin(good), g = google();
+  assert.equal(new URL(url).searchParams.get("redirect_uri"), good);
+  assert.equal((await completeConnection(s.store, { state, code: "c" }, g)).status, "connected");
+  assert.equal(g.form().get("redirect_uri"), good);
+  const ig = beginConnection(s.store, "test-channel", "instagram", { redirectUri: good, handle: "door" });
+  assert.equal(new URL(ig.url).searchParams.get("redirect_uri"), good);
+});
+test("the public address must be a plain https origin", (t) => {
+  hostedEnv(t, "https://pan.example.com/"); assert.equal(hostedReturnAddress(), "https://pan.example.com/connect/return");
+  for (const bad of ["http://pan.example.com", "pan.example.com", "https://pan.example.com/app", "https://u:p@pan.example.com", "https://pan.example.com?x"]) {
+    process.env.PAN_PUBLIC_URL = bad; assert.throws(() => hostedReturnAddress(), /must be an https address/, bad);
+  }
+  process.env.PAN_PUBLIC_URL = ""; assert.equal(hostedReturnAddress(), null);
+});
+test("on a server the command line points to the dashboard before asking for anything", () => {
+  const s = setup([]), cli = join(import.meta.dirname, "../src/cli.ts");
+  const r = spawnSync(process.execPath, ["--import", "tsx", cli, "connect", "midnight-roulette", "youtube"], { encoding: "utf8", input: "", env: { ...process.env, PAN_DATA_DIR: s.dir, PAN_CHANNELS_DIR: join(import.meta.dirname, "../../../channels"), PAN_PUBLIC_URL: "https://pan.example.com" } });
+  assert.equal(r.status, 1); assert.match(r.stderr, /dashboard instead: https:\/\/pan\.example\.com\//); assert.ok(!r.stdout.includes("client ID"));
+});
+test("secrets stay private, and with the service user when root changes them", { skip: process.platform === "win32" }, () => {
+  const s = setup([]), file = join(s.dir, "secrets.json"), root = process.getuid?.() === 0, umask = process.umask(0);
+  try {
+    if (root) chownSync(s.dir, 1000, 1000);
+    updateSecrets((x) => { x.tokens.x = { access: "a" }; });
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    if (root) assert.equal(statSync(file).uid, 1000);
+    chmodSync(file, 0o644); readSecrets(); assert.equal(statSync(file).mode & 0o777, 0o600);
+  } finally { process.umask(umask); }
 });
 test("buffer: three free places go to TikTok, the fourth is by hand; service must match", async () => {
   const s = setup(["youtube", "tiktok", "instagram"]);

@@ -1,6 +1,6 @@
 # Accounts: setting up, connecting, earning
 
-Checked 31 December 2026. The platform pages could not be opened directly from the build environment, so the facts below
+Checked 31 December 2026; the return addresses on 1 January 2027. The platform pages could not be opened directly from the build environment, so the facts below
 come from search results that quote them. "Confidence" says how solid each one is. Nothing here has been tried against a live account yet.
 
 ## How each platform is posted
@@ -23,7 +23,7 @@ Buffer's free plan holds **3 accounts**, so all three go to TikTok. A fourth Tik
 pay for Buffer. ([Pricing](https://buffer.com/pricing), confidence high)
 
 ### How Buffer gets the video
-The system sends the file straight from this computer to Buffer's upload service (`uploads.buffer.com`) and attaches it to the
+The system sends the file straight from the computer or server it runs on to Buffer's upload service (`uploads.buffer.com`) and attaches it to the
 post by its id. No public link and no hosting are needed. Files up to 100 MB go in one request, and Buffer deletes an upload
 that is not used within seven days. ([Hosting Media guide](https://developers.buffer.com/guides/hosting-media.html),
 [announcement](https://buffer.com/resources/api-media-uploads/), confidence high. Some older Buffer help pages still say a public link is
@@ -67,7 +67,7 @@ Use one browser profile and keep a list of the usernames. Turn on two-factor sig
 2. At console.cloud.google.com, with the **same** Google account, create a project. Enable "YouTube Data API v3" and "YouTube Analytics API".
 3. Set up the sign-in screen (Google Auth Platform, Audience). Choose **Personal** if it is offered: only the account that made the project can use it, with no verification and no weekly sign-out. The choice cannot be changed later. ([Google](https://support.google.com/cloud/answer/15549945), confidence medium)
    If it is not offered, choose External and press **Publish app** *before* connecting. In Testing mode the permission ends every 7 days. Google then shows an "unverified app" warning when you sign in. It is your own app: Advanced, then continue.
-4. Create an OAuth client of type **Desktop app**. Keep the client ID and secret.
+4. Create an OAuth client of type **Desktop app**. Keep the client ID and secret. (On a server: **Web application** instead, see [On a server](#on-a-server).)
 5. For each channel run the line below, open the address it prints, pick that channel and allow everything.
    ```
    npx tsx packages/publish/src/cli.ts connect midnight-roulette youtube
@@ -76,7 +76,7 @@ Use one browser profile and keep a list of the usernames. Turn on two-factor sig
 
 ### 3. Instagram
 1. Create one Instagram account per channel, and switch each to a **professional** account (Settings, Account type). Creator is fine.
-2. Create one Facebook Page per channel and link it to that Instagram account. Uploading a file from this computer only works through Facebook Login, which needs the Page. ([Content Publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing), confidence medium)
+2. Create one Facebook Page per channel and link it to that Instagram account. Uploading a file directly, without a public link, only works through Facebook Login, which needs the Page. ([Content Publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing), confidence medium)
 3. At developers.facebook.com create one app and add the Instagram use case **with Facebook login**. Add these permissions: `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments`, `instagram_manage_insights`, `pages_show_list`, `pages_read_engagement`. Your own accounts need only "Standard Access", so no app review. ([Overview](https://developers.facebook.com/documentation/instagram-platform/overview), confidence high)
 4. If the app uses "Facebook Login for Business", create a login configuration with the same permissions and keep its ID.
 5. While the app is in Development mode, run the line below for each channel. Sign in with the Facebook account that owns the Pages, and allow all three Pages and Instagram accounts each time.
@@ -84,10 +84,30 @@ Use one browser profile and keep a list of the usernames. Turn on two-factor sig
    npx tsx packages/publish/src/cli.ts connect midnight-roulette instagram
    ```
 6. Then switch the app to **Live** (it asks for a privacy policy link; a simple public page is enough). Meta says things made by an app in Development mode are visible only to people with a role in the app. ([App modes](https://developers.facebook.com/documentation/development/build-and-test/app-modes), confidence medium that this applies to Reels) Check the first Reel from a signed-out browser.
-7. This permission has to be renewed about every 90 days. The activity feed warns a week ahead. Switch the app back to Development for the sign-in, because Meta only allows a return address on this computer in that mode.
+7. This permission has to be renewed about every 90 days. The activity feed warns a week ahead. Switch the app back to Development for the sign-in, because Meta only allows a return address on this computer in that mode. (Not needed on a server, where the return address is https.)
    To avoid that, make a "system user" token without an end date in Meta Business settings, with the Pages and Instagram accounts assigned to it, and run the same line with `--token`. ([Meta](https://developers.facebook.com/docs/business-management-apis/system-users/install-apps-and-generate-tokens), confidence medium)
 
 `npx tsx packages/publish/src/cli.ts status` shows what is connected and what is next.
+
+### On a server
+When `PAN_PUBLIC_URL` is set, sign in to YouTube and Instagram from the dashboard (Accounts). The `connect` command refuses those
+sign-ins there, because your browser is on another machine. It still works for Buffer keys and for Instagram with `--token`.
+Both platforms send you back to one address, with your own domain in place of the example:
+
+    https://pan.example.com/connect/return
+
+- **Google:** Google Auth Platform, Clients, create a client of type **Web application**. Put the address under **Authorised redirect URIs**, and leave the JavaScript origins empty.
+  Save this client's ID and secret in the dashboard. A Desktop app client only works on your own computer. Google wants https, a real domain you own or may use (not an IP address), and an exact match:
+  scheme, capitals and final slash included. ([Clients](https://support.google.com/cloud/answer/15549257), [Web server apps](https://developers.google.com/identity/protocols/oauth2/web-server), [Policies](https://developers.google.com/identity/protocols/oauth2/policies), confidence high)
+- **Meta:** in the app, open the settings of Facebook Login (or Facebook Login for Business) and put the address under **Valid OAuth Redirect URIs**. Keep Client OAuth login, Web OAuth login, Enforce HTTPS and Strict Mode on.
+  Strict Mode needs an exact match; a bare domain is not enough. ([Login security](https://developers.facebook.com/documentation/facebook-login/security), confidence high)
+  The http exception for localhost exists only in Development mode, so with https the app can stay **Live** when you renew. ([HTTPS rule](https://developers.facebook.com/blog/post/2018/06/08/enforce-https-facebook-login/), a 2018 post, confidence medium)
+
+**Not verified:** these rules come from search results quoting the official pages, not from the pages themselves, and no live sign-in has been tried.
+We could not confirm the current names and places of the settings, whether Google's **Personal** audience works with a Web application client, or how long a changed address takes to work.
+
+Accounts connected on your own computer are not carried over: connect each one again on the server. Post from one copy only. Each copy keeps its own record
+of what it posted, so two copies running at once can post the same thing twice.
 
 ## When each platform starts paying
 
@@ -120,5 +140,5 @@ We label every video as AI-made on every route that allows it, even though carto
 - TikTok posts made by hand, outside Buffer, cannot be measured or answered from here.
 
 ## Where the keys live
-`data/secrets.json`, readable only by your user on this computer and ignored by git. Anyone who has that file can post to your channels, so do not share or sync it. If it leaks,
+`data/secrets.json`, readable only by the user the system runs as, and ignored by git. On a server it is in the data volume (`/data/secrets.json`), so whoever controls the server or its backups can read it. Anyone who has that file can post to your channels, so do not share or sync it. If it leaks,
 remove the app at myaccount.google.com/permissions, in Facebook's Business Integrations settings, and delete the key in Buffer, then connect again.

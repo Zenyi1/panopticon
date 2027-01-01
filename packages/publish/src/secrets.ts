@@ -2,7 +2,7 @@
  * data/secrets.json (mode 0600): app credentials, tokens, unfinished sign-ins and posting journals.
  * Nothing in here may reach the database, logs or API responses; `redact` is the last line of defence for error text.
  */
-import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { chmodSync, chownSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { dataDir, type Platform } from "@pan/core";
 
@@ -60,7 +60,10 @@ export function updateSecrets<R>(change: (s: Secrets) => R): R {
     const s = readSecrets(), result = change(s), tmp = `${file()}.${process.pid}.tmp`;
     const out = openSync(tmp, "w", 0o600);
     try { writeSync(out, JSON.stringify(s, null, 1)); fsyncSync(out); } finally { closeSync(out); }
-    chmodSync(tmp, 0o600); renameSync(tmp, file());
+    chmodSync(tmp, 0o600);
+    // `docker exec` runs as root by default. Keep the folder owner's ownership, or the service could no longer read its own file.
+    if (process.getuid?.() === 0) { const d = statSync(dataDir()); if (d.uid !== 0) chownSync(tmp, d.uid, d.gid); }
+    renameSync(tmp, file());
     return result;
   } finally { closeSync(fd); rmSync(lock, { force: true }); }
 }

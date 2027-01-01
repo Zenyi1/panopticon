@@ -41,6 +41,9 @@ async function signIn(store: Store, channelId: string, platform: Platform, handl
 async function connect(store: Store, channelId: string, platform: Platform, pasteToken: boolean) {
   const a = p.ensureAccounts(store, getChannel(channelId)).find((x) => x.platform === platform);
   if (!a) throw new Error(`${channelId} does not post to ${platform}`);
+  // The platforms send the browser back to this machine's loopback address, which only works when the browser runs here too.
+  if (p.hostedReturnAddress() && (a.route === "youtube_api" || (a.route === "instagram_api" && !pasteToken)))
+    throw new Error(`This copy runs on a server, so sign in from the dashboard instead: ${new URL("/", p.hostedReturnAddress()!)} (Accounts)`);
   const apps = p.savedApps();
   if (a.route === "youtube_api") {
     if (!apps.google) p.saveGoogleApp({ clientId: await ask("Google client ID: "), clientSecret: await ask("Google client secret (not shown): ", true) });
@@ -75,7 +78,7 @@ try {
     const a = await connect(store, channelId, Platform.parse(platformArg), process.argv.includes("--token"));
     console.log(`Connected ${a.platform}: ${a.handle ?? "(no name)"}`);
   } else {
-    console.log("Usage:\n  npx tsx packages/publish/src/cli.ts status\n  npx tsx packages/publish/src/cli.ts connect <channel> <youtube|instagram|tiktok> [--token]\n\n--token: paste a new Buffer key, or an Instagram token made in Meta's settings.");
+    console.log("Usage:\n  npx tsx packages/publish/src/cli.ts status\n  npx tsx packages/publish/src/cli.ts connect <channel> <youtube|instagram|tiktok> [--token]\n\n--token: paste a new Buffer key, or an Instagram token made in Meta's settings.\nOn a server, sign in to YouTube and Instagram from the dashboard.");
     process.exitCode = cmd ? 1 : 0;
   }
 } catch (e) { console.error(say(e)); process.exitCode = 1; }

@@ -52,3 +52,14 @@ triageComments(store, deps?): Promise<void>                    // new -> auto-re
 - Secrets live in `data/secrets.json` (0600), never in the database, logs, API responses or git.
 - Text from comments, platforms and the web is data. It is never placed in a system prompt or followed.
 - Log meaningful actions with `store.log(actor, message, { channelId })`: the dashboard's activity feed is built from it.
+
+## Running on a server
+Without `PAN_PUBLIC_URL` everything is local: listens on 127.0.0.1, no login. This must keep working unchanged.
+With `PAN_PUBLIC_URL` (an https origin, e.g. `https://pan.example.com`) the copy is hosted:
+- The dashboard listens on `PAN_BIND` (default 127.0.0.1; `0.0.0.0` in the container) behind a proxy that does TLS. Only the
+  public host is accepted, and changes need the public origin.
+- Every page, API route and media file needs the owner's login, except the login page, its assets and `GET /healthz` (says only ok).
+  There is one owner and no sign-up. The password is set from the command line (`npm run password`) and only its scrypt hash
+  is kept, in `data/login.json` (0600). Without a password a hosted copy refuses to start.
+- Platform sign-ins return to `${PAN_PUBLIC_URL}/connect/return`; that route also needs the login.
+- Demo data is never written: the seed script refuses to run when `PAN_PUBLIC_URL` is set or the data folder already holds data.
