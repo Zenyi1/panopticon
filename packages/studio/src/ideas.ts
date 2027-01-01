@@ -1,10 +1,27 @@
 import { newId, type ChannelConfig, type Idea, type Store, type Video } from "@pan/core";
 import { z } from "zod";
 import { withDefaults, type StudioDeps } from "./deps.ts";
-import { ideasPrompt } from "./prompts.ts";
+import { isExplainer } from "./explainer.ts";
+import { ideasPrompt, screenPrompt } from "./prompts.ts";
 import { ideaOverlap } from "./text.ts";
 
 const TOO_CLOSE = 0.45;
+const Pitch = z.object({ title: z.string().min(3).max(100), premise: z.string().min(40) });
+const Question = Pitch.extend({ thing: z.string().min(1), guess: z.string().min(1), answer: z.string().min(1), because: z.string().min(1) });
+type Pitched = z.infer<typeof Pitch> & Partial<z.infer<typeof Question>> & { brief: number };
+
+/** Questions that a twelve-year-old could not get from one picture, each with the reason. Judged by someone who did not pitch them. */
+async function tooHard(pitches: Pitched[], d: StudioDeps): Promise<Map<Pitched, string>> {
+  const Verdicts = z.object({ verdicts: z.array(z.object({ pitch: z.number().int(), right: z.boolean(), everyday: z.boolean(), surprising: z.boolean(), onePicture: z.boolean(), caveat: z.string().default(""), why: z.string() })) });
+  const r = await d.ask({ ...screenPrompt(pitches.map((p) => ({ title: p.title, premise: p.premise, answer: p.answer ?? "", because: p.because ?? "" }))), schema: Verdicts, timeoutMs: 900_000 });
+  const out = new Map<Pitched, string>();
+  pitches.forEach((p, i) => {
+    const v = r.verdicts.find((x) => x.pitch === i + 1), caveat = v?.caveat.trim().replace(/^(none|no|n\/a|-)\.?$/i, "");
+    const faults = v ? [v.right ? "" : "is not right", v.everyday ? "" : "is not about an everyday thing", v.surprising ? "" : "does not surprise", v.onePicture ? "" : "needs more than one simple picture", caveat ? `needs a caveat (${caveat})` : ""].filter(Boolean) : ["was not judged"];
+    if (faults.length) out.set(p, `"${p.title}" ${faults.join(", ")}. ${v?.why ?? ""}`.trim());
+  });
+  return out;
+}
 
 /** Pitches `count` new episodes. Returns fewer rather than a repeat when two rounds do not yield enough. */
 export async function proposeIdeas(store: Store, channel: ChannelConfig, count: number, deps?: Partial<StudioDeps>): Promise<Idea[]> {
@@ -18,21 +35,23 @@ export async function proposeIdeas(store: Store, channel: ChannelConfig, count: 
   const kept: Idea[] = [];
   let clashes: string[] = [];
   for (let round = 0; round < 2 && traits.length; round++) {
-    const schema = z.object({ ideas: z.array(z.object({ brief: z.number().int().min(1).max(traits.length), title: z.string().min(3).max(100), premise: z.string().min(40) })).min(1) });
-    const r = await d.ask({ ...ideasPrompt(channel, { traits, rules, past: [...kept, ...past].slice(0, 200), rejected: rejected.slice(0, 60), clashes }), schema, timeoutMs: 900_000 });
+    const schema = z.object({ ideas: z.array((isExplainer(channel) ? Question : Pitch).extend({ brief: z.number().int().min(1).max(traits.length) })).min(1) });
+    const r: { ideas: Pitched[] } = await d.ask({ ...ideasPrompt(channel, { traits, rules, past: [...kept, ...past].slice(0, 200), rejected: rejected.slice(0, 60), clashes }), schema, timeoutMs: 900_000 });
     clashes = [];
-    const done = new Set<number>();
+    const done = new Set<number>(), hard = isExplainer(channel) ? await tooHard(r.ideas, d) : new Map<Pitched, string>();
     for (const i of r.ideas) {
       if (done.has(i.brief)) continue;
+      const fault = hard.get(i);
+      if (fault) { clashes.push(fault); continue; }
       const twin = [...kept, ...all].find((p) => ideaOverlap(i, p) >= TOO_CLOSE);
       if (twin) { clashes.push(`"${i.title}" is too close to "${twin.title}"`); continue; }
       done.add(i.brief);
-      kept.push({ id: newId("idea"), channelId: channel.id, title: i.title.trim(), premise: i.premise.trim(), traits: traits[i.brief - 1]!, source: "system", status: "proposed", decidedBy: null, feedback: null, plannedFor: null, createdAt: d.now().toISOString(), decidedAt: null });
+      kept.push({ id: newId("idea"), channelId: channel.id, title: i.title.trim(), premise: i.answer ? `${i.premise.trim()} Most people guess: ${i.guess} Answer: ${i.answer} Because: ${i.because}` : i.premise.trim(), traits: traits[i.brief - 1]!, source: "system", status: "proposed", decidedBy: null, feedback: null, plannedFor: null, createdAt: d.now().toISOString(), decidedAt: null });
     }
     traits = traits.filter((_, k) => !done.has(k + 1));
   }
   for (const i of kept) store.insert("ideas", i);
-  store.log("studio", kept.length ? `Pitched ${kept.length} new idea${kept.length > 1 ? "s" : ""}: ${kept.map((i) => `"${i.title}"`).join(", ")}` : "Found no idea that was different enough from earlier ones", { channelId: channel.id, level: kept.length ? "info" : "warn" });
+  store.log("studio", kept.length ? `Pitched ${kept.length} new idea${kept.length > 1 ? "s" : ""}: ${kept.map((i) => `"${i.title}"`).join(", ")}` : `Found no new idea that was good enough${clashes.length ? `: ${clashes.join(" ")}` : ""}`.slice(0, 600), { channelId: channel.id, level: kept.length ? "info" : "warn" });
   return kept;
 }
 

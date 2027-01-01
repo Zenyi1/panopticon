@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { type ChannelConfig, type Script, type Store } from "@pan/core";
 import { toSpeech } from "@pan/voice";
+import { isExplainer, REST } from "./explainer.ts";
 
 export const hashOf = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
 export const narrationOf = (s: Script) => s.beats.map((b) => b.narration.trim()).join(" ");
@@ -16,12 +17,18 @@ export function lengthRange(c: ChannelConfig) {
   const min = Math.max(61.5, c.targetSeconds.min);
   return { min, max: Math.max(c.targetSeconds.max, min + 8) };
 }
+/** Spoken words per minute over the whole video, pauses included. Explanations are heard once and need thinking time. */
+export const wpmRange = (c: ChannelConfig) => isExplainer(c) ? { min: 160, max: 180 } : { min: 175, max: 205 };
+/** Silence a script of this channel is expected to hold. */
+export const restOf = (c: ChannelConfig) => isExplainer(c) ? REST.typical : 0;
+/** Where the voice itself should be, without the silences. Inside `from`..`to` the channel's own speed stands. */
+const aims = (c: ChannelConfig) => isExplainer(c) ? { from: 172, to: 180, low: 175, high: 177 } : { from: 180, to: 200, low: 184, high: 196 };
 const paceKey = (c: ChannelConfig) => `studio:pace:${c.voice.id}`;
 /** Words per second at speed 1. Starts as an estimate and is measured from then on. */
 const natural = (store: Store, c: ChannelConfig) => Number(store.setting(paceKey(c))) || 2.75;
-/** The channel's speed, moved only when that voice would otherwise leave the brisk range. */
+/** The channel's speed, moved only when that voice would otherwise leave the range. */
 export function readingSpeed(store: Store, c: ChannelConfig) {
-  const wpm = natural(store, c) * c.voice.speed * 60, aim = wpm < 180 ? 184 : wpm > 200 ? 196 : wpm;
+  const wpm = natural(store, c) * c.voice.speed * 60, a = aims(c), aim = wpm < a.from ? a.low : wpm > a.to ? a.high : wpm;
   return Number(Math.min(1.35, Math.max(0.8, c.voice.speed * aim / wpm)).toFixed(3));
 }
 /** Spoken words per second for this voice, pauses included. */

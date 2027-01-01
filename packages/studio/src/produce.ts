@@ -6,8 +6,8 @@ import { MAX_ROUNDS, settle, type Correcting } from "./correct.ts";
 import { withDefaults, type StudioDeps } from "./deps.ts";
 import type { Hook } from "./hooks.ts";
 import { takeLease } from "./lease.ts";
-import { activityProblems, paceCheck, WPM } from "./pacing.ts";
-import { hashOf, lengthRange, narrationOf, readingSpeed, recordPace, spokenWords } from "./text.ts";
+import { activityProblems, paceCheck } from "./pacing.ts";
+import { hashOf, lengthRange, narrationOf, readingSpeed, recordPace, spokenWords, wpmRange } from "./text.ts";
 import { isLayout, lengthProblem, problemsWith, QualityError, repair, rewrite, tidy, writeContext, writeScript, type Draft } from "./write.ts";
 
 const WORKING: VideoStatus[] = ["scripting", "voicing", "rendering", "checking"];
@@ -109,7 +109,7 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
 
     async voicing() {
       let script = current().script!;
-      const { min, max } = lengthRange(channel);
+      const { min, max } = lengthRange(channel), WPM = wpmRange(channel);
       if (!work.base) save({ base: readingSpeed(store, channel) });
       for (;;) {
         // Settle the words first: narrating a line that is about to change is wasted work.
@@ -123,7 +123,7 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
           if (speed === base) recordPace(store, channel, script, narration.durationSec, speed);
         }
         const sec = work.voiced!.narration.durationSec;
-        // The reading must fit the length and the brisk range at once; the word count decides where those meet.
+        // The reading must fit the length and the range of pace at once; the word count decides where those meet.
         const spoken = spokenWords(narrationOf(script), channel.language), low = Math.max(min, (spoken / WPM.max) * 60), high = Math.min(max, (spoken / WPM.min) * 60);
         const fits = work.fits ?? 0;
         if (sec >= low && sec <= high) {

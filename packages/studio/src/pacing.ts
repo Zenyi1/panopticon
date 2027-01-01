@@ -2,12 +2,14 @@
 import type { ChannelConfig, Narration, Script, Store } from "@pan/core";
 import type { Check } from "./checks.ts";
 import type { Activity, StudioDeps } from "./deps.ts";
-import { hashOf, narrationOf, pace, spokenWords } from "./text.ts";
+import { isExplainer } from "./explainer.ts";
+import { hashOf, narrationOf, pace, spokenWords, wpmRange } from "./text.ts";
 
-/** Spoken words per minute over the whole video, pauses included. */
-export const WPM = { min: 175, max: 205 };
 /** How lively the finished pictures must be, as measured from the drawing itself. */
 export const MAX_STATIC = 3, MIN_CHANGES = 35;
+/** An explanation needs calm between its steps, so its picture may change less often. */
+const EXPLAINER_CHANGES = 24;
+export const minChanges = (c: ChannelConfig) => isExplainer(c) ? EXPLAINER_CHANGES : MIN_CHANGES;
 const DEFAULT_AVG_SHOT = 3;
 /** Styles with their own limit. On a chalkboard one drawing that keeps evolving is the point, so its shots may be long. */
 const AVG_SHOT: Record<string, number> = { "chalk-vector": Infinity };
@@ -52,7 +54,7 @@ export const isPace = (p: string) => /nothing new appears for|picture stays the 
 /** What is too slow about the pictures, naming the beats to work on. */
 export async function activityProblems(c: ChannelConfig, s: Script, n: Narration, d: StudioDeps, when: keyof typeof STRICT): Promise<string[]> {
   const all = await measure(c, s, n, d), k = STRICT[when], limit = maxAvgShot(c.style);
-  const slow = all.avgShotSec > limit * k, still = all.longestStaticSec > MAX_STATIC * k, quiet = all.changesPerMinute < MIN_CHANGES / k;
+  const slow = all.avgShotSec > limit * k, still = all.longestStaticSec > MAX_STATIC * k, quiet = all.changesPerMinute < minChanges(c) / k;
   if (!slow && !still && !quiet) return [];
   const beats: { id: string; a: Activity }[] = [];
   for (const [i, b] of s.beats.entries()) beats.push({ id: b.id, a: await measure(c, ...only(s, n, i), d) });
@@ -67,7 +69,7 @@ export async function activityProblems(c: ChannelConfig, s: Script, n: Narration
   }
   if (quiet) {
     const worst = [...beats].sort((x, y) => x.a.changesPerMinute - y.a.changesPerMinute).slice(0, 6).map((b) => b.id);
-    out.push(`the picture changes visibly only ${all.changesPerMinute.toFixed(0)} times a minute and must reach ${MIN_CHANGES}: add larger movements, new things appearing or cuts; quietest beats: ${worst.join(", ")}`);
+    out.push(`the picture changes visibly only ${all.changesPerMinute.toFixed(0)} times a minute and must reach ${minChanges(c)}: add larger movements, new things appearing or cuts; quietest beats: ${worst.join(", ")}`);
   }
   return [...out, ...frozen];
 }
@@ -75,9 +77,9 @@ export async function activityProblems(c: ChannelConfig, s: Script, n: Narration
 export const wpmOf = (c: ChannelConfig, s: Script, seconds: number) => (spokenWords(narrationOf(s), c.language) / Math.max(1, seconds)) * 60;
 
 export async function paceCheck(c: ChannelConfig, s: Script, n: Narration, d: StudioDeps): Promise<Check> {
-  const a = await measure(c, s, n, d), wpm = wpmOf(c, s, n.durationSec), limit = maxAvgShot(c.style);
+  const a = await measure(c, s, n, d), wpm = wpmOf(c, s, n.durationSec), WPM = wpmRange(c), limit = maxAvgShot(c.style);
   return {
-    name: "Pace", passed: wpm >= WPM.min - 1 && wpm <= WPM.max + 1 && a.avgShotSec <= limit && a.longestStaticSec <= MAX_STATIC && a.changesPerMinute >= MIN_CHANGES,
-    detail: `${wpm.toFixed(0)} words a minute (${WPM.min} to ${WPM.max}), a new shot every ${a.avgShotSec.toFixed(1)} s (${limit === Infinity ? "no limit in this style" : `limit ${limit}`}), longest still stretch ${a.longestStaticSec.toFixed(1)} s (limit ${MAX_STATIC}), ${a.changesPerMinute.toFixed(0)} changes a minute (at least ${MIN_CHANGES})`,
+    name: "Pace", passed: wpm >= WPM.min - 1 && wpm <= WPM.max + 1 && a.avgShotSec <= limit && a.longestStaticSec <= MAX_STATIC && a.changesPerMinute >= minChanges(c),
+    detail: `${wpm.toFixed(0)} words a minute (${WPM.min} to ${WPM.max}), a new shot every ${a.avgShotSec.toFixed(1)} s (${limit === Infinity ? "no limit in this style" : `limit ${limit}`}), longest still stretch ${a.longestStaticSec.toFixed(1)} s (limit ${MAX_STATIC}), ${a.changesPerMinute.toFixed(0)} changes a minute (at least ${minChanges(c)})`,
   };
 }

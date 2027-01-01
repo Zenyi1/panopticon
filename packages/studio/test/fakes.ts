@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChannelConfig, Store, now, type Idea, type Narration, type Script } from "@pan/core";
 import type { StudioDeps } from "../src/deps.ts";
+import type { Planned } from "../src/explainer.ts";
 import type { MediaReport } from "../src/media.ts";
 
 process.env.PAN_DATA_DIR = mkdtempSync(join(tmpdir(), "pan-studio-"));
@@ -18,28 +19,34 @@ export const script = (n = 270, salt = 1, beats = 10): Script => ({
   beats: Array.from({ length: beats }, (_, b) => ({ id: `b${b + 1}`, holdSeconds: 0, delivery: (["curious", "urgent", "shocked"] as const)[b % 3], music: { mood: b < beats / 2 ? "curious" as const : "tension" as const, energy: 0.5 }, scene: { template: `t${(b * salt) % 7}`, params: { prop: `p${b * salt}` } },
     narration: Array.from({ length: Math.round(n / beats) }, (_, i) => VOCAB[(i * i * salt + b * 7 + i * (salt + 3)) % VOCAB.length] + (b === 0 && i === 6 ? "." : "")).join(" ") + "." })),
 });
+/** The shape an explanation must have: two beats of question, three steps, an answer. */
+export const explained = (n = 185, salt = 2): Planned => {
+  const s = script(n, salt), part = (...k: number[]) => k.map((i) => `b${i}`);
+  return { ...s, beats: s.beats.map((b) => ({ ...b, holdSeconds: ["b4", "b6", "b8", "b10"].includes(b.id) ? 1 : 0 })),
+    plan: { question: { text: "Which is bigger?", beats: part(1, 2) }, steps: [3, 5, 7].map((k) => ({ name: `move ${k}`, beats: part(k, k + 1) })), answer: { text: "the big one", because: "it covers both", beats: part(9, 10) }, objects: [{ id: "pizza", word: "pizza" }] } };
+};
 export const good: MediaReport = { durationSec: 0, width: 1080, height: 1920, fps: 30, videoCodec: "h264", audioCodec: "aac", decodeErrors: "", lufs: -14, peakDb: -1, black: [], frozen: [], captionsSeen: 1 };
 
 /** Every line is how script(270, 2) already opens, so the fake writer "keeps" whichever wins. */
 export const hooks = ["shocking-fact", "impossible-question", "mid-action", "wrong-belief", "stakes", "absurd-contrast"].map((type, i) => ({ type, line: script(270, 2).beats[0]!.narration.split(" ").slice(0, i + 1).join(" "), picture: `p${i}`, sound: `s${i}` }));
 /** What a first-time viewer says; everything is fine unless changed. */
-export const seen = (o = {}) => ({ ending: "It stood up and took him.", heard: true, sure: true, shown: true, biggest: true, complete: true, problem: "", swipe: null, explain: "Because.", lost: [], ...o });
+export const seen = (o = {}) => ({ ending: "It stood up and took him.", heard: true, sure: true, shown: true, biggest: true, complete: true, problem: "", swipe: null, explain: "Because.", answer: "The big one.", because: "It covers both.", lost: [], ...o });
 
-export interface World { deps: StudioDeps; calls: string[]; prompts: string[]; clock: { t: number }; answers: Partial<Record<Kind, (n: number, prompt: string) => unknown>>; media: Partial<MediaReport>; wps: number }
-type Kind = "watch" | "write" | "critique" | "revise" | "repair" | "rules" | "facts" | "hooks" | "pick" | "explain" | "ideas" | "correct" | "shots";
-const kindOf = (system: string): Kind => /pitch episodes/.test(system) ? "ideas" : /thumb moving/.test(system) ? "pick" : /only the first line/.test(system) ? "hooks" : /explained it in one sentence/.test(system) ? "explain" : /scrolling through short videos/.test(system) ? "watch" : /You write and direct/.test(system) ? "write" : /script editor/.test(system) ? "critique" : /rewriting your own/.test(system) ? "revise" : /precise corrections/.test(system) ? "repair" : /You correct a finished/.test(system) ? "correct" : /staging of single shots/.test(system) ? "shots" : /compliance reviewer/.test(system) ? "rules" : "facts";
+export interface World { deps: StudioDeps; calls: string[]; prompts: string[]; systems: string[]; clock: { t: number }; answers: Partial<Record<Kind, (n: number, prompt: string) => unknown>>; media: Partial<MediaReport>; wps: number }
+type Kind = "watch" | "write" | "critique" | "revise" | "repair" | "rules" | "facts" | "hooks" | "pick" | "explain" | "ideas" | "correct" | "shots" | "screen" | "child";
+const kindOf = (system: string): Kind => /pitch episodes/.test(system) ? "ideas" : /one-minute maths video can explain/.test(system) ? "screen" : /fair maths teacher/.test(system) ? "child" : /thumb moving/.test(system) ? "pick" : /only the first line/.test(system) ? "hooks" : /explained it in one sentence/.test(system) ? "explain" : /scrolling through short videos/.test(system) ? "watch" : /You write and direct/.test(system) ? "write" : /script editor/.test(system) ? "critique" : /rewriting your own/.test(system) ? "revise" : /precise corrections/.test(system) ? "repair" : /You correct a finished/.test(system) ? "correct" : /staging of single shots/.test(system) ? "shots" : /compliance reviewer/.test(system) ? "rules" : "facts";
 
 export function world(): World {
-  const w: World = { calls: [], prompts: [], clock: { t: Date.now() }, answers: {}, media: {}, wps: 2.75, deps: undefined as unknown as StudioDeps };
+  const w: World = { calls: [], prompts: [], systems: [], clock: { t: Date.now() }, answers: {}, media: {}, wps: 2.75, deps: undefined as unknown as StudioDeps };
   const counts: Record<string, number> = {};
   const usual: Record<Kind, (n: number, prompt: string) => unknown> = {
     write: () => script(), critique: () => ({ notes: [{ beat: "b1", problem: "flat", fix: "sharper" }], hook: true, rises: ["b3", "b6", "b9"], flat: [] }), revise: () => script(270, 2), repair: () => ({ beats: [] }),
     rules: () => ({ rules: [1, 2, 3, 4].map((rule) => ({ rule, broken: false, why: "fine" })) }), facts: () => ({ claims: [{ claim: "c", verdict: "correct" }] }), ideas: () => ({ ideas: [] }), watch: () => seen(),
-    hooks: () => ({ hooks }), pick: () => ({ best: 1, why: "short" }), explain: () => ({ correct: true, why: "yes" }), correct: () => ({}), shots: () => ({ shots: [] }),
+    hooks: () => ({ hooks }), pick: () => ({ best: 1, why: "short" }), explain: () => ({ correct: true, why: "yes" }), child: () => ({ answer: true, reason: true, why: "yes" }), screen: () => ({ verdicts: [] }), correct: () => ({}), shots: () => ({ shots: [] }),
   };
   w.deps = {
     ask: async ({ system, prompt, schema }) => {
-      const k = kindOf(system); w.calls.push(k); w.prompts.push(prompt); counts[k] = (counts[k] ?? 0) + 1;
+      const k = kindOf(system); w.calls.push(k); w.prompts.push(prompt); w.systems.push(system); counts[k] = (counts[k] ?? 0) + 1;
       return schema.parse(await (w.answers[k] ?? usual[k])(counts[k]!, prompt)) as never;
     },
     chooseTraits: (_s, _c, n) => Array.from({ length: n }, () => traits),

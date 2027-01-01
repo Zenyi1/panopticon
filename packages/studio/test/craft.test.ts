@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Script } from "@pan/core";
 import { MAX_HOOK_WORDS, opensWith } from "../src/hooks.ts";
-import { createVideoFromIdea, produceVideo } from "../src/index.ts";
+import { explainerProblems, isExplainer, type Planned } from "../src/explainer.ts";
+import { createVideoFromIdea, produceVideo, proposeIdeas } from "../src/index.ts";
 import { pickPrompt } from "../src/prompts.ts";
 import { problemsWith } from "../src/write.ts";
-import { channel, hooks, idea, script, seen, store, world, type World } from "./fakes.ts";
+import { channel, explained, hooks, idea, script, seen, store, world, type World } from "./fakes.ts";
 
 async function go(tweak: (w: World) => void, o: Record<string, unknown> = {}) {
   const s = store(), c = channel(o), w = world(); tweak(w);
@@ -70,18 +71,70 @@ test("a changed tone is spoken again", async () => {
   assert.equal(r.status, "ready", r.error ?? ""); assert.equal(count(w, "narrate"), 2);
 });
 
-const maths = { niche: "visual mathematics" };
-test("explainers: the viewer's own explanation is judged by someone else; a wrong one leads to a simpler rewrite", async () => {
-  const { r, w } = await go((w) => { w.answers.watch = (n) => seen({ explain: n === 1 ? "Something about squares." : "Two corners make the square.", lost: n === 1 ? [{ beat: "b5", why: "what is a hypotenuse" }] : [] }); w.answers.explain = (n) => ({ correct: n > 1, why: "No reason given." }); w.answers.revise = (n) => { const a = script(270, 2); return { ...a, beats: a.beats.map((b, i) => i === 3 ? { ...b, narration: script(270, 4 + n).beats[3]!.narration } : b) }; }; }, maths);
-  assert.equal(r.status, "ready", r.error ?? ""); assert.deepEqual([count(w, "watch"), count(w, "explain"), count(w, "revise")], [2, 2, 2]);
-  assert.match(promptOf(w, "revise", 1), /Something about squares[\s\S]*No reason given[\s\S]*Make it simpler, not longer[\s\S]*b5: what is a hypotenuse/);
+const maths = { niche: "visual mathematics", targetSeconds: { min: 62, max: 75 } };
+const explains = (w: World) => { w.answers.write = () => explained(185, 1); w.answers.revise = () => explained(); };
+test("explainers: answer and reason are both needed; the strict judge is not the viewer", async () => {
+  const { r, w } = await go((w) => { explains(w); w.answers.watch = (n) => seen({ answer: "One big", because: n === 1 ? "The picture showed it." : "It covers both." }); w.answers.child = (n) => ({ answer: true, reason: n > 1, why: "Only a slogan." }); w.answers.revise = (n) => { const s = explained(); return { ...s, beats: s.beats.map((b, i) => i === 3 ? { ...b, narration: script(185, 4 + n).beats[3]!.narration } : b) }; }; }, maths);
+  assert.equal(r.status, "ready", r.error ?? ""); assert.deepEqual([count(w, "watch"), count(w, "child"), count(w, "revise"), count(w, "explain")], [2, 2, 2, 0]);
+  assert.match(promptOf(w, "revise", 1), /The picture showed it[\s\S]*No real reason\. Only a slogan[\s\S]*Make it simpler, not longer[\s\S]*take something away/);
   assert.match(promptOf(w, "revise", 1), /First words spoken/); // the chosen opening survives
-  assert.match(r.quality!.checks.find((c) => c.name === "Understood")!.detail, /Two corners make the square.*Correct\. Lost nowhere/);
+  assert.match(r.quality!.checks.find((c) => c.name === "Understood")!.detail, /twelve-year-old.*It covers both.*Correct\. Lost nowhere/);
+  assert.match(r.quality!.checks.find((c) => c.name === "Pace")!.detail, /\(160 to 180\)/);
+  assert.ok((r.script as Planned).plan, "the plan is kept with the script");
 });
-test("explainers: losing the thread twice fails even with the right answer; once is only noted", async () => {
-  const lost = (k: number) => (w: World) => { w.answers.watch = () => seen({ explain: "x", lost: Array(k).fill({ beat: "b2", why: "too quick" }) }); };
-  assert.equal((await go(lost(1), maths)).r.status, "ready");
-  const two = await go(lost(2), maths); assert.equal(two.r.status, "failed"); assert.match(two.r.error!, /Understood.*Lost at b2: too quick/);
+test("one lost step is too many for an explanation, and allowed once in a true story", async () => {
+  const lost = (k: number) => (w: World) => { w.answers.watch = () => seen({ lost: Array(k).fill({ beat: "b2", why: "only just followed" }) }); };
+  const one = await go((w) => { explains(w); lost(1)(w); }, maths); assert.equal(one.r.status, "failed"); assert.match(one.r.error!, /Understood.*Lost at b2: only just followed/);
+  assert.equal((await go(lost(1), { niche: "strange history" })).r.status, "ready");
+  assert.equal((await go(lost(2), { niche: "strange history" })).r.status, "failed");
+});
+test("explainers have their own shape and calmer pace; told stories keep theirs", async () => {
+  const c = channel(maths), of = (s: Planned) => problemsWith(store(), c, s, world().deps), s = explained(), plan = s.plan!;
+  assert.deepEqual(await of(s), []);
+  const has = async (x: Planned, re: RegExp) => { const p = await of(x); assert.ok(p.some((q) => re.test(q)), `${re}: ${p.join(" | ")}`); };
+  await has({ ...s, plan: undefined }, /plan is missing/);
+  await has({ ...s, plan: { ...plan, steps: [...plan.steps, { name: "more", beats: [] }] } }, /has 4 steps/);
+  await has({ ...s, plan: { ...plan, steps: [plan.steps[1]!, plan.steps[0]!, plan.steps[2]!] } }, /once and in order/);
+  await has({ ...s, plan: { ...plan, objects: ["a", "b", "c", "d"].map((id) => ({ id, word: id })) } }, /has 4 objects/);
+  await has({ ...s, beats: s.beats.map((b) => b.id === "b4" ? { ...b, holdSeconds: 0 } : b) }, /b4 ends step 1/);
+  await has({ ...s, beats: s.beats.map((b) => b.id === "b3" ? { ...b, holdSeconds: 1 } : b) }, /silence in b3/);
+  await has({ ...s, beats: [...s.beats, ...[11, 12, 13].map((k) => ({ ...s.beats[2]!, id: `b${k}` }))] }, /13 beats are too many/);
+  assert.ok(isExplainer(c)); for (const niche of ["strange history", "horror stories", "true science stories"]) assert.ok(!isExplainer(channel({ niche })), niche);
+});
+test("explainers: one lasting picture, and nothing on the board that the plan does not know", () => {
+  const c = channel({ ...maths, style: "chalk-vector" }), box = { type: "rect", id: "box", center: [0, 0] }, pizza = { type: "circle", id: "pizza", center: [0, 0] };
+  const make = (edit: (i: number) => Record<string, unknown> | undefined): Planned => {
+    const s = explained(), say = (i: number, n: string) => i === 0 ? `Which pizza. ${n}` : i === 4 ? `The box. ${n}` : n;
+    return { ...s, plan: { ...s.plan!, objects: [{ id: "pizza", word: "pizzas" }, { id: "box", word: "box" }] }, beats: s.beats.map((b, i) => ({ ...b, narration: say(i, b.narration), scene: i === 9 ? { template: "ending", params: {} } : { template: "stage", params: edit(i) ?? { objects: [pizza, { ...pizza, id: "pizza-slice1" }, { type: "line", id: "mark-1" }, { type: "text", text: "18" }, ...(i >= 4 ? [box] : [])] } } })) };
+  };
+  const of = (edit: Parameters<typeof make>[0]) => explainerProblems(c, make(edit)).join(" | ");
+  assert.equal(of(() => undefined), "");
+  assert.match(of((i) => i === 2 ? { objects: [box] } : undefined), /beat b3: the one lasting picture, "pizza", is missing.*"box" appears but "box" is not said/);
+  assert.match(of((i) => i === 2 ? { objects: [pizza], shots: [{ at: 0.5, objects: [{ type: "text", text: "x" }] }] } : undefined), /missing from one of its pictures/);
+  assert.match(of((i) => i === 2 ? { objects: [pizza, { type: "dot", id: "lamp" }, { type: "line" }] } : undefined), /not in the plan: lamp \(b3\), a line without an id \(b3\)/);
+  assert.match(of((i) => i === 2 ? { objects: [pizza], shots: [{ at: 0.5, scene: { template: "chance" } }] } : undefined), /another template/);
+  const parts = (n: number) => ({ objects: [pizza, ...Array.from({ length: n }, (_, k) => ({ ...pizza, id: `pizza-slice${k}` })), { type: "text", text: "x" }] });
+  assert.match(of((i) => i === 2 ? parts(10) : undefined), /beat b3: 11 shapes in one picture are a crowd \(at most 10\)/); assert.match(of((i) => i === 0 ? parts(6) : undefined), /beat b1: 7 shapes.*at most 6 in the opening/);
+  const other = make(() => undefined); other.beats[3] = { ...other.beats[3]!, scene: { template: "circle-lab", params: {} } };
+  assert.match(explainerProblems(c, other).join(), /beat b4: "circle-lab" is a new set-up/);
+});
+test("explainer ideas: a second judge turns down what needs a caveat or several pictures, and says why in the next round", async () => {
+  const s = store(), w = world(), q = (title: string, premise: string) => ({ brief: 1, title, premise: premise.repeat(6), thing: "pizza", guess: "Two small ones.", answer: "One big one.", because: "It covers more." });
+  w.answers.ideas = (n) => ({ ideas: [n === 1 ? q("A short wire", "wire lamp shadow ") : q("One big pizza", "pizza dough cheese ")] });
+  w.answers.screen = (n) => ({ verdicts: [{ pitch: 1, right: true, everyday: n > 1, surprising: true, onePicture: n > 1, caveat: n === 1 ? "the tips are left out" : "None.", why: "w" }] });
+  const got = await proposeIdeas(s, channel(maths), 1, w.deps);
+  assert.deepEqual(got.map((i) => i.title), ["One big pizza"]); assert.match(got[0]!.premise, /Most people guess: Two small ones\. Answer: One big one\. Because: It covers more\./);
+  assert.match(promptOf(w, "ideas", 1), /"A short wire" is not about an everyday thing, needs more than one simple picture, needs a caveat \(the tips are left out\)/);
+  const many = world(); many.answers.ideas = () => ({ ideas: [q("A short wire", "wire lamp shadow "), q("One big pizza", "pizza dough cheese "), q("Two coins", "coins rolling table ")] });
+  many.answers.screen = () => ({ verdicts: [1, 2, 3].map((pitch) => ({ pitch, right: pitch > 1, everyday: true, surprising: true, onePicture: true, why: "w" })) });
+  assert.deepEqual((await proposeIdeas(store(), channel(maths), 1, many.deps)).map((i) => i.title), ["One big pizza"]); assert.equal(count(many, "ideas"), 1);
+  const plain = world(); plain.answers.ideas = () => ({ ideas: [{ brief: 1, title: "The Usher", premise: "A queue barrier waits for one more customer every night." }] });
+  assert.equal((await proposeIdeas(store(), channel(), 1, plain.deps)).length, 1); assert.equal(count(plain, "screen"), 0);
+});
+test("horror is told to frighten before it is clever; other channels are not", async () => {
+  const horror = await go(() => {}), history = await go(() => {}, { niche: "strange history" });
+  const sys = (w: World) => w.systems.filter((x) => /You write and direct/.test(x)).join();
+  assert.match(sys(horror.w), /fear comes first/); assert.doesNotMatch(sys(history.w), /fear comes first/);
 });
 test("a true story may close on a dry line after its peak; a made-up one may not. Stories are not quizzed", async () => {
   const small = (w: World) => { w.answers.watch = () => seen({ biggest: false }); };
