@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { canvas, fit, font, saved, trace, H, W, type Canvas, type G } from "../../engine/canvas.ts";
+import { canvas, fit, font, lettering, saved, trace, H, W, type Canvas, type G } from "../../engine/canvas.ts";
 import { clamp, ease, mix, noise, ramp, rng, TAU, type P } from "../../engine/math.ts";
 import { bounds, lengthOf, partial } from "../../engine/paths.ts";
+import { propOf } from "../../engine/props.ts";
 import { one } from "../../engine/schema.ts";
 import type { SceneCtx, Theme } from "../../engine/style.ts";
 import { drawGlyph, layTex, parseTex, type Laid } from "../../engine/tex.ts";
@@ -51,15 +52,17 @@ export const arrow = (g: G, a: P, b: P, o: Stroke & { both?: boolean }) => {
 export const disc = (g: G, c: P, r: number, color: string, glow = 0) => { if (hand.mute || r <= 0) return; if (glow && !hand.probing) saved(g, () => { g.globalAlpha *= 0.3 * glow; g.fillStyle = color; g.beginPath(); g.arc(c[0], c[1], r * 2.3, 0, TAU); g.fill(); }); g.fillStyle = color; g.beginPath(); g.arc(c[0], c[1], r, 0, TAU); g.fill(); };
 /** Written maths centred on x, y. Returns its layout. */
 export const tex = (g: G, src: string | Laid, x: number, y: number, o: { size: number; th: Theme; color?: string; p?: number; max?: number; align?: "left" | "center"; halo?: boolean }) => {
+  lettering.piece++;
   let l = typeof src === "string" ? layTex(g, src, o.size, o.color ?? "chalk") : src;
   if (typeof src === "string" && o.max && l.w > o.max) l = layTex(g, src, Math.max(36, (o.size * o.max) / l.w), o.color ?? "chalk");
   const n = l.glyphs.length, p = hand.probing ? 1 : o.p ?? 1, x0 = o.align === "left" ? x : x - l.w / 2, y0 = y + (l.up - l.down) / 2;
-  if (o.halo && !hand.probing) saved(g, () => { g.strokeStyle = o.th.board!; g.lineJoin = "round"; l.glyphs.forEach((q, i) => { const k = p >= 1 ? 1 : clamp((p * (n + 3) - i) / 3); if (k <= 0 || q.rule) return; g.globalAlpha = k * 0.85; g.font = font(q.f, q.size); g.lineWidth = q.size * 0.24; g.strokeText(q.s, x0 + q.x, y0 + q.y); }); });
+  if (o.halo && !hand.probing) saved(g, () => { g.strokeStyle = o.th.board!; g.lineJoin = "round"; const base = g.globalAlpha; l.glyphs.forEach((q, i) => { const k = p >= 1 ? 1 : clamp((p * (n + 3) - i) / 3); if (k <= 0 || q.rule) return; g.globalAlpha = base * k * 0.85; g.font = font(q.f, q.size); g.lineWidth = q.size * 0.24; g.strokeText(q.s, x0 + q.x, y0 + q.y); }); });
   l.glyphs.forEach((q, i) => drawGlyph(g, q, x0 + q.x, y0 + q.y, ink(o.th, q.color), p >= 1 ? 1 : clamp((p * (n + 3) - i) / 3)));
   return { ...l, x0, y0 };
 };
 /** Plain lettering, wrapped and centred; appears word by word. */
 export const words = (g: G, s: string, x: number, y: number, o: { size: number; max: number; color: string; p?: number; font?: string; lines?: number; align?: "center" | "left"; back?: string }) => {
+  lettering.piece++;
   const f = fit(g, o.font ?? "BricB", s, o.max, o.size * 1.16 * (o.lines ?? 3), o.size, 34, 1.16), p = o.p ?? 1; let k = 0; const total = s.split(/\s+/).length;
   g.textAlign = "left"; g.textBaseline = "alphabetic"; g.font = font(o.font ?? "BricB", f.size);
   f.lines.forEach((l, i) => { const w = g.measureText(l).width; let cx = o.align === "left" ? x : x - w / 2; const cy = y + (i - (f.lines.length - 1) / 2) * f.lh + f.size * 0.35; for (const word of l.split(" ")) { const q = p >= 1 ? 1 : ease("out", clamp((p * (total + 2) - k) / 2)); k++; if (q > 0) saved(g, () => { g.globalAlpha *= q; if (o.back) { g.strokeStyle = o.back; g.lineWidth = f.size * 0.3; g.lineJoin = "round"; g.strokeText(word, cx, cy + (1 - q) * 18); } g.fillStyle = o.color; g.fillText(word, cx, cy + (1 - q) * 18); }); cx += g.measureText(word + " ").width; } });
@@ -107,11 +110,11 @@ export const inked = (c: Ctx, t: number, draw: (c: Ctx) => void): Box | null => 
 };
 const join = (a: Box | null, b: Box | null): Box | null => (a && b ? { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) } : a ?? b);
 /** Watches the drawing over the shot and frames it to fill `area`, easing in and out as it grows and shrinks. */
-export const viewAt = (c: Ctx, draw: (c: Ctx) => void, area: Box, t: number, max = 2.3, closer = 1.35): View => {
-  const n = Math.min(8, Math.max(3, Math.round(c.dur / 1.1))), keys = c.memo(`view${area.y0 | 0},${area.y1 | 0}`, () => {
-    const bs = Array.from({ length: n + 1 }, (_, i) => inked(c, Math.max((i / n) * c.dur, Math.min(0.7, c.dur * 0.3)), draw)), all = bs.reduce(join, null);
+export const viewAt = (c: Ctx, /** the box to frame at a moment */ look: (t: number) => Box | null, area: Box, t: number, max = 2.3, closer = 1.35, /** seconds between looks */ every = 1.1): View => {
+  const n = Math.min(every < 1 ? 14 : 8, Math.max(3, Math.round(c.dur / every))), keys = c.memo(`view${area.y0 | 0},${area.y1 | 0}`, () => {
+    const bs = Array.from({ length: n + 1 }, (_, i) => look(Math.max((i / n) * c.dur, Math.min(0.7, c.dur * 0.3)))), all = bs.reduce(join, null);
     const fitTo = (b: Box, top: number) => Math.min(top, (area.x1 - area.x0) / (b.x1 - b.x0), (area.y1 - area.y0) / (b.y1 - b.y0)); if (!all) return [{ s: 1, x: OX, y: OY, box: AREA }];
-    const whole = fitTo(all, max); return bs.map((b, i): View => { const q = join(b, bs[i + 1] ?? null) ?? all; return { s: Math.max(0.35, fitTo(q, Math.min(max, whole * closer))), x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, box: q }; });
+    const whole = fitTo(all, max); return bs.map((b, i): View => { const q = join(b, bs[i + 1] ?? null) ?? all; return { s: Math.max(0.35, fitTo(q, Math.min(max, whole * closer))), x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, box: q }; }).map((k, i, all) => (every < 1 ? { ...k, s: Math.min(k.s, 1.6 * Math.min(...all.slice(i, i + 3).map((x) => x.s))) } : k)); // no closing in just before it has to pull back
   });
   let W0 = 0, ls = 0, x = 0, y = 0; const box: Box = { x0: 0, y0: 0, x1: 0, y1: 0 }; keys.forEach((k, i) => { const w = Math.exp(-(((t / c.dur) * n - i) ** 2) / 0.5); W0 += w; ls += w * Math.log(k.s); x += w * k.x; y += w * k.y; for (const e of ["x0", "y0", "x1", "y1"] as const) box[e] += w * k.box![e]; });
   for (const e of ["x0", "y0", "x1", "y1"] as const) box[e] /= W0; return { s: Math.exp(ls / W0), x: x / W0, y: y / W0, box };
@@ -121,7 +124,7 @@ export const applyView = (c: Ctx, v: View, area: Box) => {
   const { g, t } = c, sway = 1 + 0.02 * Math.sin((t / c.dur) * Math.PI - Math.PI / 2) * (c.seed % 2 ? 1 : -1);
   g.translate((area.x0 + area.x1) / 2 + noise(t * 0.35, c.videoSeed % 50) * 9, (area.y0 + area.y1) / 2 + noise(t * 0.3, 60) * 11); g.rotate(noise(t * 0.25, 61) * 0.006); g.scale(v.s * 0.975 * sway, v.s * 0.975 * sway); g.translate(-v.x, -v.y);
 };
-export const figure = (c: Ctx, area: Box, draw: (c: Ctx) => void, max?: number, closer?: number) => { const v = viewAt(c, draw, area, c.t, max, closer); saved(c.g, () => { applyView(c, v, area); draw(c); }); };
+export const figure = (c: Ctx, area: Box, draw: (c: Ctx) => void, max?: number, closer?: number) => { const v = viewAt(c, (t) => inked(c, t, draw), area, c.t, max, closer); saved(c.g, () => { applyView(c, v, area); draw(c); }); };
 /** The heading at the top of a shot. Returns the area left for the figure; `foot` reserves a line of maths under it. */
 export const heading = (c: Ctx, title: string | undefined, o: { foot?: boolean; color?: string; dur?: number } = {}): Box => {
   const y1 = o.foot ? H * 0.553 : AREA.y1; if (!title || hand.recalling) return { ...AREA, y1 };
@@ -143,6 +146,13 @@ const DOODLES: (() => P[][])[] = [
   () => [ring(60, (a) => [(Math.cos(a) * 48) / (1 + Math.sin(a) ** 2), (Math.sin(a) * Math.cos(a) * 60) / (1 + Math.sin(a) ** 2)])],
   () => [ring(40, (a) => [Math.cos(a) * 42, Math.sin(a) * 42]), [[0, 0], [42, 0]], [[0, 0], [21, -36]], Array.from({ length: 9 }, (_, i): P => [Math.cos(-i * 0.131) * 16, Math.sin(-i * 0.131) * 16])],
   () => [[[-45, 40], [45, 40], [0, -38], [-45, 40]], [[-22, 1], [22, 1], [0, 40], [-22, 1]], [[-11, -18], [11, -18], [0, 1], [-11, -18]]],
+  () => [ring(5, (a) => [Math.sin(a * 2) * 44, -Math.cos(a * 2) * 44])],
+  () => [Array.from({ length: 41 }, (_, i): P => { const u = i / 20 - 1; return [u * 42, 40 - 78 * (1 - u * u)]; }), [[-50, 40], [50, 40]], [[0, 40], [0, -38]]],
+  () => [0, 1, 2].map((k) => ring(30, (a) => { const x = Math.cos(a) * 46, y = Math.sin(a) * 17, t = (k * Math.PI) / 3; return [x * Math.cos(t) - y * Math.sin(t), x * Math.sin(t) + y * Math.cos(t)]; })),
+  () => [[[-40, 40], [-40, -40], [40, 40], [-40, 40]], [[-40, 28], [-28, 28], [-28, 40]], [[-8, -14], [6, -28]]],
+  () => [-32, 0, 32].flatMap((y) => [[[-32, y], [32, y]], [[y, -32], [y, 32]]] as P[][]).concat([ring(12, (a) => [-16 + Math.cos(a) * 9, -16 + Math.sin(a) * 9]), [[8, 8], [24, 24]], [[24, 8], [8, 24]]]),
+  () => [[[0, 46], [0, 6]], [[0, 6], [-26, -18]], [[0, 6], [26, -18]], [[-26, -18], [-40, -42]], [[-26, -18], [-12, -42]], [[26, -18], [12, -42]], [[26, -18], [40, -42]]],
+  () => [ring(6, (a) => [Math.cos(a) * 42, Math.sin(a) * 42]), ...[0, 1, 2].map((k): P[] => [[Math.cos(k * 1.0472) * 42, Math.sin(k * 1.0472) * 42], [-Math.cos(k * 1.0472) * 42, -Math.sin(k * 1.0472) * 42]])],
   () => [[[-34, -26], [36, -30]], [[-14, -27], [-18, 34]], [[14, -28], [12, 22], [18, 34], [30, 28]]],
 ];
 const shuffled = <Q>(r: () => number, a: Q[]): Q[] => a.map((v) => [r(), v] as const).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
@@ -154,15 +164,21 @@ const resultOf = (template: string, p: any): string | null => {
   return typeof s === "string" && s.length <= 70 ? s : null;
 };
 /** Paints the board and what lives on it: conclusions of earlier shots, sketches that pile up through the video, and the chalk tray. */
-export const setting = (c: Ctx, look: Parameters<typeof board>[3] = "plain") => {
+export const setting = (c: Ctx, look: Parameters<typeof board>[3] = "plain", /** 0 wipes the strip under the captions, when a close-up reaches down there */ strip = 1) => {
   const { g, t, theme: th } = c; hand.t = t; if (hand.recalling) return; board(g, th, c.videoSeed, look);
   const kept = c.memo("kept", () => { const own = resultOf((c as any).template ?? "", c.params), out: { s: string; k: number }[] = []; for (let k = 1; k <= 10 && out.length < 2; k++) { const q = c.prior(k); if (!q) break; const s = resultOf(q.template, q.params); if (s && s !== own && !out.some((o) => o.s === s)) out.push({ s, k }); } return out; });
   const picks = c.memo("doodles", () => shuffled(rng("doodles", c.videoSeed), DOODLES.map((_, i) => i)));
-  saved(g, () => {
-    g.translate(noise(t * 0.3, 71) * 6, noise(t * 0.26, 72) * 6);
-    kept.forEach((q, i) => saved(g, () => { g.globalAlpha = 0.72; const l = tex(g, q.s, i ? 760 : 285, H * 0.822, { size: 66, th, color: "chalk", max: 420, p: q.k === 1 ? ramp(t, 0.2, 0.9) : 1 }); chalk(g, [[l.x0, H * 0.822 + 58], [l.x0 + l.w, H * 0.822 + 53]], { color: th.yellow!, w: 4, p: q.k === 1 ? ramp(t, 0.9, 0.5) : 1 }); }));
-    const slots: [number, number, number][] = [[150, 0.9, 1.35], [800, 0.898, 1.4], [470, 0.905, 1.25], [980, 0.905, 1.1]]; if (kept.length < 2) slots.unshift([740, 0.822, 1.35]); if (!kept.length) slots.unshift([270, 0.822, 1.35]);
-    slots.forEach(([x, y, s], i) => { const from = Math.max(0, i - 2); if (c.index < from) return; const r = rng("dd", c.videoSeed, i), a = r.range(-0.16, 0.16), p = c.index === from && c.cue("@0") > -0.01 ? ramp(t, 0.3 + i * 0.35, 1.6) : 1; saved(g, () => { g.globalAlpha = 0.5; g.translate(x, H * y); g.rotate(a + noise(t * 0.4, i) * 0.03); DOODLES[picks[i % picks.length]!]!().forEach((l, k, all) => chalk(g, l.map(([u, v]): P => [u * s, v * s]), { color: ink(th, ["blue", "chalk", "coral", "green", "yellow", "pink"][(i + c.videoSeed) % 6]!), w: 3.6, p: clamp(p * all.length - k) })); }); });
+  if (strip > 0) saved(g, () => {
+    g.globalAlpha *= strip; g.translate(noise(t * 0.3, 71) * 6, noise(t * 0.26, 72) * 6);
+    kept.forEach((q, i) => saved(g, () => { g.globalAlpha *= 0.72; const l = tex(g, q.s, i ? 760 : 285, H * 0.822, { size: 66, th, color: "chalk", max: 420, p: q.k === 1 ? ramp(t, 0.2, 0.9) : 1 }); chalk(g, [[l.x0, H * 0.822 + 58], [l.x0 + l.w, H * 0.822 + 53]], { color: th.yellow!, w: 4, p: q.k === 1 ? ramp(t, 0.9, 0.5) : 1 }); }));
+    // three sketches at most; every new shot one of them is wiped and something else is drawn in another spot, sometimes a thing the last shot was about
+    const spots = c.memo("spots", () => shuffled(rng("spots", c.videoSeed), ([[150, 0.9], [420, 0.908], [690, 0.898], [960, 0.902], ...(kept.length < 2 ? [[820, 0.824]] : []), ...(kept.length ? [] : [[250, 0.824]])] as [number, number][]))), N = Math.min(3, c.index + 1), fresh = c.cue("@0") > -0.01;
+    const sketch = (i: number, born: number, p: number, fade: number) => {
+      const r = rng("dd", c.videoSeed, born), [x, y] = spots[born % spots.length]!, size = r.range(1.15, 1.55), a = r.range(-0.2, 0.2), lines = c.memo(`dd${born}`, () => { const q = born % 4 === 1 ? c.prior(c.index - born + 1) : undefined, own = (q?.params?.objects as any[] | undefined)?.find((o) => o.type === "prop"); return own ? propOf(own.prop).parts.flatMap((k) => k.lines).map((l) => l.map(([u, v]): P => [u - 50, v - 50])) : DOODLES[picks[born % picks.length]!]!(); });
+      const said = c.words.filter((w) => w.text.length > 6 && w.start <= t).pop(), hop = said && Math.round(said.start * 10) % N === i ? Math.exp(-(t - said.start) * 5) * Math.sin(Math.min(1, (t - said.start) * 5) * Math.PI) : 0;
+      saved(g, () => { g.globalAlpha *= 0.5 * fade; g.translate(x + r.range(-26, 26), H * y - hop * 46); g.rotate(a + noise(t * 0.4, i) * 0.03 + hop * 0.5); lines.forEach((l, k) => chalk(g, l.map(([u, v]): P => [u * size, v * size]), { color: ink(th, ["blue", "chalk", "coral", "green", "yellow", "pink"][(born * 5 + c.videoSeed) % 6]!), w: 3.6, p: clamp(p * lines.length - k) })); });
+    };
+    for (let i = 0; i < N; i++) { const born = c.index - ((c.index - i) % 3 + 3) % 3; sketch(i, born, born === c.index && fresh ? ramp(t, 0.4, 1.3) : 1, 1); if (born === c.index && born >= 3 && fresh && t < 0.4) sketch(i, born - 3, 1, 1 - ramp(t, 0, 0.35)); }
   });
   // the tray along the bottom edge
   const ty = H * 0.958; g.fillStyle = mix(th.board!, "#000000", 0.45); g.fillRect(0, ty, W, H - ty); g.fillStyle = mix(th.board!, th.chalk!, 0.3); g.fillRect(0, ty, W, 9);

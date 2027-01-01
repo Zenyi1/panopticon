@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { framing } from "../../engine/direct.ts";
-import { faceIn, faceLost, freePlace, keepFace, moments, roomFor, TOO_MUCH, upTogether, type Box, type Face, type Setting } from "../../engine/faces.ts";
+import { faceIn, faceLost, freePlace, holdSigns, keepFace, moments, roomFor, TOO_MUCH, upTogether, type Box, type Face, type Setting } from "../../engine/faces.ts";
 import { actAt, actionTimes, footfalls, cameraParams, carriers, seated, ride, checkStage, FEELS, itemBase, keepReadable, lens, onScreen, project, type Frame, type ItemState, type Readable } from "../../engine/acting.ts";
 import { canvas, fit, font, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
 import { clamp, ease, hash, lerp, noise, ramp, TAU, type P } from "../../engine/math.ts";
@@ -15,7 +15,7 @@ import { drawPerson, personFace, personLook } from "./person.ts";
 import { blackouts, dimmed, scareOver, scareSounds, scaresParam, scareUnder, stirOver, stirSounds, stirUnder, type Live, type Stir } from "./scares.ts";
 import { drawForeground } from "./foreground.ts";
 import { drawLight, drawPlace, drawWeather, LIGHTS, PLACES, TIMES, WEATHER } from "./places.ts";
-import { drawProp, drawSketch } from "./props.ts";
+import { drawProp, drawSketch, signBox } from "./props.ts";
 
 const COLORS = ["none", "ink", "shadow", "mid", "pale", "paper", "accent", "lamp"] as const;
 export const inkColor = (th: Theme, c: (typeof COLORS)[number]) => ({ none: null, ink: tone(th, 0.02), shadow: tone(th, 0.16), mid: tone(th, 0.4), pale: tone(th, 0.7), paper: tone(th, 0.96), accent: th.accent!, lamp: th.lamp! })[c];
@@ -67,11 +67,12 @@ export const layText = (c: Stager): { words: Laid[]; says: Map<string, Laid> } =
   const views = moments(0, c.dur).map((t) => { const v = blocking(c as any, t), pad = v.cam.shake * 9; return { t, v, boxes: v.faces.filter((f) => f.alpha > 0.1).map((f) => { const b = onScreen(v.cam, f); return { x0: b.x0 - pad, x1: b.x1 + pad, y0: b.y0 - pad, y1: b.y1 + pad }; }) }; });
   for (const k of p.stirs ?? []) if (k.kind === "glimpse") views.push({ t: c.cue(k.at) + 0.5, v: views[0]!.v, boxes: [{ x0: 0, x1: W, y0: H * 0.3, y1: H * 0.44 }] });
   const faces = (a: number, b: number) => views.filter((q) => q.t > a - 0.21 && q.t < b + 0.21).flatMap((q) => q.boxes), others = (a: number, b: number) => [...words, ...says.values()].filter((q) => Math.min(q.to, b) - Math.max(q.from, a) > 0.05).map(boxOf);
+  const edges = (a: number, b: number): Box[] => views.filter((q, k) => q.t >= a && q.t <= b && k % 4 === 0).flatMap(({ v }) => v.items.flatMap((it, i) => { const s = v.st[i]!; if ("kind" in it || s.alpha * (1 - s.clip) < 0.4) return []; const h = heightOf(it, s), q = onScreen(v.cam, { x: X(s.x), y: Y(s.y) - h / 2, w: h * 0.78, h: h * 0.84, depth: depth[it.layer], alpha: 1, name: "" }); return q.x1 - q.x0 > W * 0.25 ? [q] : []; }));
   const measure = (f: ReturnType<typeof fit>, name: string) => { g.font = font(name, f.size); return { w: Math.max(...f.lines.map((l) => g.measureText(l).width)), h: f.lines.length * f.lh }; };
   for (const w of p.words) {
     const from = c.cue(w.at), to = w.until === undefined ? c.dur + 9 : c.cue(w.until), fits: ReturnType<typeof fit>[] = [], ways: Setting[] = [];
     for (const k of [1, 0.82, 0.66, 0.52]) for (const max of w.text.length > 12 && w.text.includes(" ") ? [2000, 560, 400] : [2000]) { const f = fitWord(g, w, k, max); if (k < 1 && f.size < 42) continue; if (fits.some((q) => q.size === f.size && q.lines.length === f.lines.length)) continue; fits.push(f); ways.push({ ...measure(f, wordFont(w)), cost: (1 - k) * 700 + (max < 2000 ? 120 : 0) }); }
-    const seen = to > 0 && from < c.dur, at = seen ? freePlace(X(w.x), Y(w.y), ways, [...faces(Math.max(0, from), to), ...others(from, to)], { stay: labels(w, p.sketches) }) : { x: X(w.x), y: Y(w.y), k: 0, hit: 0 }, f = fits[at.k]!;
+    const seen = to > 0 && from < c.dur, at = seen ? freePlace(X(w.x), Y(w.y), ways, [...faces(Math.max(0, from), to), ...others(from, to)], { stay: labels(w, p.sketches), edges: edges(Math.max(0, from), to) }) : { x: X(w.x), y: Y(w.y), k: 0, hit: 0 }, f = fits[at.k]!;
     words.push({ from, to, x: at.x, y: at.y, w: ways[at.k]!.w, h: ways[at.k]!.h, lines: f.lines, size: f.size, lh: f.lh, hit: at.hit, text: w.text });
   }
   for (const { i, a, from, to } of talk) {
@@ -105,8 +106,14 @@ const speech = (c: SceneCtx<any>, g: G, i: number, st: ItemState, [sx, sy]: [num
 
 export const heightOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === "creature" ? resolve(it.creature).height : it.kind === "eyes" ? 0.1 : 1) * PERSON : "prop" in it ? propOf(it.prop).size * PERSON : (it.size / 100) * W) * s.scale;
 const depth = { back: 0.82, mid: 1, front: 1.18 };
+const signs = new Map<string, ReturnType<typeof signBox>>();
+/** Measured once per sign at full size. */
+const boxes = (prop: string, label: string, scale: number) => { const key = `${prop}|${label}|${scale.toFixed(2)}`; let b = signs.get(key); if (!b) { if (signs.size > 300) signs.clear(); b = signBox(prop, label, PERSON * +scale.toFixed(2)); signs.set(key, b); } return b; };
 /** Where everything stands at a moment, and a camera that keeps lettering whole. */
-export const blocking = (c: Pick<SceneCtx<StageParams & Record<string, unknown>>, "params" | "dur" | "seed" | "cue">, t: number) => {
+export const blocking = (c: Pick<SceneCtx<StageParams & Record<string, unknown>>, "params" | "dur" | "seed" | "cue">, t: number) => { const v = holdSigns(c.params, c.dur, (u) => stand(c, u), t); return v.hidden.size && c.params.frame ? { ...v, readable: v.readable.filter((_, k) => !v.hidden.has(k)), bare: bare(v) } : { ...v, bare: bare(v) }; };
+/** Labelled things shown without their lettering. */
+const bare = (v: { items: Any[]; hidden: Set<number> }) => new Set(v.items.flatMap((it, i) => ("prop" in it && it.label ? [i] : [])).filter((_, k) => v.hidden.has(k)));
+const stand = (c: Pick<SceneCtx<StageParams & Record<string, unknown>>, "params" | "dur" | "seed" | "cue">, t: number) => {
   const p = c.params, cue = (a: any) => c.cue(a), given: Any[] = [...p.sketches, ...p.props, ...p.actors], lead = carriers(given), items: Any[] = lead.some((j) => j >= 0) ? given.map((it, i) => (lead[i]! >= 0 ? { ...it, layer: given[lead[i]!]!.layer, over: it.layer === "front" && !seated(given[lead[i]!]) ? 1 : seated(given[lead[i]!]) ? -1 : 0 } : it)) : given;
   const st = items.map((it, i) => actAt({ ...it, carried: lead[i]! >= 0, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "rage" in it ? it.rage : 0 }, t, cue, hash(c.seed, i)));
   ride(items, st, lead, heightOf as any); const sc = p.scare, prey = sc && sc.target >= 0 ? st[sc.target] : undefined;
@@ -124,7 +131,7 @@ export const blocking = (c: Pick<SceneCtx<StageParams & Record<string, unknown>>
     q.size = q.scale; items.push(cr); st.push(q);
   }
   const find = (id: string) => { const i = items.findIndex((x) => x.id === id); return i < 0 ? null : st[i]!; }, readable: Readable[] = [], actors: Readable[] = [];
-  items.forEach((it, i) => { const q = st[i]!, h = heightOf(it, q), base = { x: X(q.x), depth: depth[it.layer], alpha: q.alpha * (1 - q.clip) }; if ("prop" in it && it.label) { const k = h / 100; readable.push({ ...base, y: Y(q.y) - k * (it.prop === "sign" ? 73 : it.prop === "gravestone" ? 58 : 45), w: Math.min(76 * k, it.label.length * 17 * k, 800), h: 32 * k, name: `the label "${it.label}" on ${it.prop}` }); } else if ("kind" in it && it.kind !== "eyes") actors.push({ ...base, y: Y(q.y) - h / 2, w: h * 0.34, h, name: `${it.kind} "${it.id ?? (it.kind === "creature" ? it.creature.name : i + 1)}"` }); });
+  items.forEach((it, i) => { const q = st[i]!, h = heightOf(it, q), base = { x: X(q.x), depth: depth[it.layer], alpha: q.alpha * (1 - q.clip) }; if ("prop" in it && it.label) { const k = Math.max(1e-3, q.size ?? q.scale), b = boxes(it.prop, it.label, k); void h; readable.push({ ...base, y: Y(q.y) - b.up, w: b.w, h: b.h, name: `the label "${it.label}" on ${it.prop}` }); } else if ("kind" in it && it.kind !== "eyes") actors.push({ ...base, y: Y(q.y) - h / 2, w: h * 0.34, h, name: `${it.kind} "${it.id ?? (it.kind === "creature" ? it.creature.name : i + 1)}"` }); });
   const tt = tick(t), facesOf = (i: number, whole: boolean): Face[] => { // `whole`: as if it were fully there, so that the camera does not chase somebody popping in or out
     const it = items[i]!, q = whole ? { ...st[i]!, scale: st[i]!.size, alpha: 1, clip: 0 } : st[i]!, sd = hash(c.seed, i) % 9999, h = heightOf(it, q); if (!("kind" in it) || q.alpha * (1 - q.clip) < 0.02) return []; const o = { i, depth: depth[it.layer], name: "" };
     if (it.kind === "eyes") return it.pairs < 3 ? [{ ...o, x: X(q.x), y: Y(q.y), w: X(it.pairs < 2 ? 0 : it.spread) + 110 * q.scale, h: 50 * q.scale + (it.pairs < 2 ? 0 : Y(it.spread) * 0.4), alpha: q.alpha }] : [];
@@ -142,7 +149,7 @@ export const blocking = (c: Pick<SceneCtx<StageParams & Record<string, unknown>>
 const lost = (c: Stager): string[] => { const v = moments(0, c.dur, Math.max(0.2, c.dur / 8)).map((t) => blocking(c as any, t)).filter((q) => q.main && q.main.alpha > 0.9 && q.main.x > W * 0.08 && q.main.x < W * 0.92), bad = v.filter((q) => faceLost(q.cam, q.main!) > 0.4); return v.length && bad.length > v.length * 0.6 ? [`the face of ${bad[0]!.main!.name} is out of the picture; give it a smaller scale or stand it lower`] : []; };
 export const checkInk = (c: SceneCtx<StageParams & Record<string, unknown>>): string[] => [...checkStage((t) => blocking(c, t), c.dur, !!c.params.frame), ...crowded(c), ...lost(c)];
 export const drawStage = (c: SceneCtx<StageParams & Record<string, unknown>>) => {
-  const { g, t, params: p, theme: th, seed } = c, tt = tick(t), b = boil(t), { items, st, find, cam, lead, star } = blocking(c, t), sc = p.scare, su = sc ? t - c.cue(sc.at) : 0, hunter = sc ? c.memo(`sc${sc.spec.name}`, () => resolve(sc.spec)) : null;
+  const { g, t, params: p, theme: th, seed } = c, tt = tick(t), b = boil(t), { items, st, find, cam, lead, star, bare } = blocking(c, t), sc = p.scare, su = sc ? t - c.cue(sc.at) : 0, hunter = sc ? c.memo(`sc${sc.spec.name}`, () => resolve(sc.spec)) : null;
   const where = (i: number) => { const s = st[i], it = items[i]; if (!s || !it) return { x: W * 0.48, y: H * 0.62, h: PERSON, side: 1 }; const d = depth[it.layer], h = heightOf(it, s), a = project(cam, d, X(s.x), Y(s.y)), b2 = project(cam, d, X(s.x), Y(s.y) - h); return { x: a[0], y: a[1], h: a[1] - b2[1], side: s.flip }; }, prey = sc ? where(sc.target) : null, stirs = (p.stirs ?? []).map((k) => ({ k, u: t - c.cue(k.at) })), cast = (c as any).cast;
   const side = X(p.light.x) >= W / 2 ? 1 : -1, rimBase = p.light.kind === "candle" || p.light.kind === "fire" || p.light.kind === "lamp" ? th.lamp! : tone(th, 0.92);
   drawPlace(c, cam, p.place, p.time, hash(p.place, seed), "behind");
@@ -157,7 +164,7 @@ export const drawStage = (c: SceneCtx<StageParams & Record<string, unknown>>) =>
       // contact shadow
       if (!("strokes" in it) && s.alpha > 0.5 && s.clip === 0 && lead[i]! < 0 && !(it.y < 50 && s.y < 50)) { g.save(); g.globalAlpha = 0.3 * s.alpha; g.fillStyle = "#000"; g.beginPath(); g.ellipse(X(s.x), Y(it.y === s.y ? s.y : Math.max(s.y, it.y - 2)) + 4, h * 0.22, h * 0.022, 0, 0, TAU); g.fill(); g.restore(); }
       placed(g, s, h, () => {
-        if ("prop" in it) drawProp(g, it.prop, PERSON * s.scale, { b, th, ...rim, seed: sd, set: s.set, label: it.label });
+        if ("prop" in it) drawProp(g, it.prop, PERSON * s.scale, { b, th, ...rim, seed: sd, set: s.set, label: bare.has(i) ? undefined : it.label });
         else if ("strokes" in it) drawSketch(g, c.memo(`sk${i}`, () => it.strokes.map((k) => ({ lines: parseSvgPath(k.d), fill: inkColor(th, k.fill), line: inkColor(th, k.line), width: k.width }))), X(it.size) * s.scale, { b, seed: sd, reveal: it.drawOn ? ramp(t, 0.1, Math.min(2.2, c.dur * 0.6)) : 1 });
         else if (it.kind === "creature") drawCreature(g, c.memo(`cr${i}`, () => resolve(it.creature)), h, { t: tt + (sd % 7), b, rage: s.set, moving: s.moving, theme: th }, { side: rim.side, color: rim.rim });
         else if (it.kind === "person") drawPerson(g, it, s, h, { t: tt, b, th, seed: sd, ...rim, talk: s.say ? Math.abs(noise(tt * 7, sd)) : 0 });

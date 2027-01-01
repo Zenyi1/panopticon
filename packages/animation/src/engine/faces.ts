@@ -39,14 +39,15 @@ export interface Setting { w: number; h: number; cost: number }
 export interface Spot { x: number; y: number; k: number; /** part of the lettering that still covers something, 0..1 */ hit: number }
 const AREA = { x0: W * 0.05, x1: W * 0.9, y0: H * 0.05, y1: H * 0.63 };
 /** Finds lettering a place where it covers none of `avoid`: where it was asked for if that is free, else the nearest free spot, else smaller. */
-export const freePlace = (x: number, y: number, settings: Setting[], avoid: Box[], o: { /** lettering that belongs to its place shrinks before it moves */ stay?: boolean; pad?: number; area?: Box } = {}): Spot => {
+export const freePlace = (x: number, y: number, settings: Setting[], avoid: Box[], o: { /** lettering that belongs to its place shrinks before it moves */ stay?: boolean; pad?: number; area?: Box; /** things whose edge should not run through the lettering: it goes wholly on them or clear of them */ edges?: Box[] } = {}): Spot => {
   const pad = o.pad ?? 14, area = o.area ?? AREA, hits = (q: Setting, cx: number, cy: number) => { const b = { x0: cx - q.w / 2 - pad, x1: cx + q.w / 2 + pad, y0: cy - q.h / 2 - pad, y1: cy + q.h / 2 + pad }; let m = 0; for (const a of avoid) m = Math.max(m, shared(a, b) / Math.max(1, Math.min((b.x1 - b.x0) * (b.y1 - b.y0), (a.x1 - a.x0) * (a.y1 - a.y0)))); return m; };
-  const first = hits(settings[0]!, x, y); if (first === 0) return { x, y, k: 0, hit: 0 };
+  const crossed = (q: Setting, cx: number, cy: number) => { const b = { x0: cx - q.w / 2 - 22, x1: cx + q.w / 2 + 22, y0: cy - q.h / 2 - 10, y1: cy + q.h / 2 + 10 }, size = Math.max(1, (q.w + 44) * (q.h + 20)); let n = 0; for (const e of o.edges ?? []) { const k = shared(e, b) / size; if (k > 0.01 && k < 0.99) n++; } return o.edges?.length ? (n / o.edges.length) * 900 : 0; };
+  const first = hits(settings[0]!, x, y); if (first === 0 && !crossed(settings[0]!, x, y)) return { x, y, k: 0, hit: 0 };
   let best: Spot = { x, y, k: 0, hit: first }, score = Infinity;
   settings.forEach((q, k) => {
     const lo = [area.x0 + q.w / 2, area.y0 + q.h / 2], hi = [area.x1 - q.w / 2, area.y1 - q.h / 2], hx = clamp(x, Math.min(lo[0]!, hi[0]!), Math.max(lo[0]!, hi[0]!)), hy = clamp(y, Math.min(lo[1]!, hi[1]!), Math.max(lo[1]!, hi[1]!));
     const xs = [hx], ys = [hy]; for (let u = lo[0]!; u <= hi[0]!; u += W * 0.035) xs.push(u); for (let v = lo[1]!; v <= hi[1]!; v += H * 0.014) ys.push(v);
-    for (const u of xs) for (const v of ys) { const hit = hits(q, u, v), s = (hit ? 1e5 + hit * 1e5 : 0) + q.cost + Math.hypot(u - x, v - y) * (o.stay ? 4 : 1); if (s < score) { score = s; best = { x: u, y: v, k, hit }; } }
+    for (const u of xs) for (const v of ys) { const hit = hits(q, u, v), s = (hit ? 1e5 + hit * 1e5 : 0) + q.cost * (first ? 1 : 3) + crossed(q, u, v) + Math.hypot(u - x, v - y) * (o.stay ? 4 : 1); if (s < score) { score = s; best = { x: u, y: v, k, hit }; } }
   });
   return best;
 };
@@ -61,3 +62,25 @@ export const upTogether = (c: { dur: number; cue(a: any): number }, words: { at:
 export const TOO_MUCH = 0.03;
 /** Moments to look at between two times, close enough together that nothing passes unseen. */
 export const moments = (a: number, b: number, gap = 0.08): number[] => { const n = Math.max(1, Math.min(60, Math.ceil((b - a) / gap))); return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n); };
+
+interface Signed { cam: Cam; readable: Readable[]; main?: Face }
+const plans = new WeakMap<object, { dur: number; keep: number[]; hidden: Set<number> }>();
+const PICTURE = { x0: 0, x1: W, y0: 0, y1: H * 0.655 };
+const showing = (cam: Cam, r: Readable) => { const b = onScreen(cam, r); return shared(b, PICTURE) / Math.max(1, (b.x1 - b.x0) * (b.y1 - b.y0)); };
+const bringIn = (cam: Cam, r: Readable): Cam => keepFace(cam, { ...r, alpha: Math.min(1, r.alpha * 2) });
+/** Lettering on things in the set (signs, doors) is whole in every picture that shows it: the camera pans and pulls back for it, or, where that would lose the face the picture is about, the thing is shown without its lettering. Decided once per picture, so nothing blinks. */
+export const holdSigns = <V extends Signed>(params: object, dur: number, raw: (t: number) => V, t: number): V & { hidden: Set<number> } => {
+  const v = raw(t); if (!v.readable.length) return { ...v, hidden: new Set() };
+  let plan = plans.get(params); if (plan?.dur !== dur) {
+    const all = moments(0, dur, 0.1).map(raw), keep: number[] = [], hidden = new Set<number>(), shown = v.readable.map((_, k) => all.map((q) => ({ q, s: q.readable[k]!.alpha > 0.15 ? showing(q.cam, q.readable[k]!) : 0 })));
+    const order = shown.map((l, k) => ({ k, sum: l.reduce((a, x) => a + x.s, 0) / l.length, cut: l.some((x) => x.s > 0.02 && x.s < 0.995) })).sort((a, b) => b.sum - a.sum);
+    for (const { k, sum, cut } of order) {
+      const held = (q: V, ks: number[]) => ks.reduce((cam, j) => bringIn(cam, q.readable[j]!), q.cam), cutNow = (ks: number[]) => all.some((q) => { const cam = held(q, ks), s = q.readable[k]!.alpha > 0.15 ? showing(cam, q.readable[k]!) : 0; return s > 0.02 && s < 0.995; });
+      if (!cut && !keep.length) continue; if (!cutNow(keep)) { if (cut) continue; }
+      const next = [...keep, k], fine = sum > 0.4 && all.every((q) => { const cam = held(q, next); return next.every((j) => q.readable[j]!.alpha < 0.3 || showing(cam, q.readable[j]!) > 0.98) && (!q.main || q.main.alpha < 0.5 || faceLost(cam, q.main) < Math.max(0.05, faceLost(q.cam, q.main) + 0.02)); });
+      if (fine) keep.push(k); else if (cutNow(keep)) hidden.add(k);
+    }
+    plan = { dur, keep, hidden }; plans.set(params, plan);
+  }
+  return { ...v, cam: plan.keep.reduce((cam, k) => bringIn(cam, v.readable[k]!), v.cam), hidden: plan.hidden };
+};

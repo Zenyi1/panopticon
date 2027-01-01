@@ -36,6 +36,7 @@ export const gaps = (events: number[], dur: number, words: WordTiming[] = [], ma
 interface Piece { t0: number; scene: SceneDef; params: any; transition: string; key: string }
 /** `plain` leaves out everything the engine adds, to judge the script alone. */
 export const buildShots = (style: StyleDef, script: Script, narration: Narration, seed: string, plain = false): Shot[] => {
+  loadFonts(); // directing measures lettering
   const total = narration.durationSec, out: Shot[] = [], specs = script.beats.map((b) => sceneOf(style, b.scene)), cast = style.cast?.(specs.map((s) => ({ template: s.scene.id, params: s.params })));
   let last = "";
   script.beats.forEach((b, i) => {
@@ -87,6 +88,8 @@ export const contextOf = (shots: Shot[], shot: Shot, theme: Theme, videoSeed: nu
   t, dur: shot.dur, params: shot.params, seed: shot.seed, theme, words: shot.words, narration: shot.narration, cue: shot.cue, memo, template: shot.scene.id, index: shot.beat + from, videoSeed, cast: shot.cast,
   prior: (back) => { const q = back > 0 ? shots[shot.index - back] : undefined; return q && contextOf(shots, q, theme, videoSeed, q.dur, (_k, make) => make(), from); },
 });
+/** How far a shot is pushed in at a moment, and around which point of the width. */
+export const punchAt = (style: StyleDef, shot: Shot, t: number) => { let z = 1, fx = 0.48; shot.punches.forEach((p, i) => { const e = ease("out", ramp(t, p, 0.2)); z = lerp(z, i % 2 ? 1.01 : (style.punch ?? 1.13) + 0.02 * ramp(t, p, 2), e); fx = lerp(fx, 0.48 + (((shot.seed >> i) % 3) - 1) * 0.12, e); }); return { z, fx }; };
 /** Draws any frame of a video. Holds caches for the current and previous shot only. */
 export class Painter {
   private a = canvas(W, H); private b = canvas(W, H); private out = canvas(W, H); private big = canvas(W, H);
@@ -98,7 +101,7 @@ export class Painter {
     if (!m) { m = new Map(); this.caches.set(shot.cache, m); const keep = [shot.cache, this.shots[shot.index - 1]?.cache]; for (const k of this.caches.keys()) if (!keep.includes(k)) this.caches.delete(k); }
     const memo = <T>(key: string, make: () => T): T => { if (!m!.has(key)) m!.set(key, make()); return m!.get(key) as T; }, at = clamp(t, 0, shot.dur);
     // push-ins: a quick step closer, then back, around a point above the captions
-    let z = 1, fx = 0.48; shot.punches.forEach((p, i) => { const e = ease("out", ramp(at, p, 0.2)); z = lerp(z, i % 2 ? 1.01 : (this.style.punch ?? 1.13) + 0.02 * ramp(at, p, 2), e); fx = lerp(fx, 0.48 + (((shot.seed >> i) % 3) - 1) * 0.12, e); });
+    const { z, fx } = punchAt(this.style, shot, at);
     const draw = (g: any) => { g.reset?.(); saved(g, () => shot.scene.draw({ g, ...contextOf(this.shots, shot, this.theme, this.seed, at, memo, this.from) })); };
     if (z <= 1.001) return draw(target.g);
     draw(this.big.g); const g = target.g; g.reset?.(); saved(g, () => { g.imageSmoothingQuality = "high"; g.translate(W * fx, H * 0.36); g.scale(z, z); g.drawImage(this.big.c, -W * fx, -H * 0.36); });

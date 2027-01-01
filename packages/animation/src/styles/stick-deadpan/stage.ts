@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { framing, type Directions } from "../../engine/direct.ts";
 import { actAt, actionTimes, footfalls, cameraParams, carriers, seated, checkStage, FEELS, itemBase, keepReadable, lens, MARGIN, onScreen, project, ride, type ItemState, type Readable } from "../../engine/acting.ts";
-import { faceIn, faceLost, freePlace, keepFace, moments, roomFor, TOO_MUCH, upTogether, shared as overlap, type Box, type Face } from "../../engine/faces.ts";
+import { faceIn, faceLost, freePlace, holdSigns, keepFace, moments, roomFor, TOO_MUCH, upTogether, shared as overlap, type Box, type Face } from "../../engine/faces.ts";
 import { canvas, fit, font, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
 import { clamp, ease, hash, ramp, rng, type P } from "../../engine/math.ts";
 import { ellipse, parseSvgPath, spline } from "../../engine/paths.ts";
@@ -9,7 +9,7 @@ import { PROPS, propOf } from "../../engine/props.ts";
 import { POSES } from "../../engine/rig.ts";
 import { at, flag, list, named, num, one, optAt, optNum, optText, svgPath, text } from "../../engine/schema.ts";
 import type { SceneCtx, Sfx, SoundCtx, Theme } from "../../engine/style.ts";
-import { drawFigure, drawThing, figureFace, figureLook, mini, seedOf } from "./figure.ts";
+import { drawFigure, drawThing, figureFace, figureLook, mini, seedOf, signBox } from "./figure.ts";
 import { arrow, bubble, bubbleSize, col, COLOURS, lump, marker, shape, step, wob, write } from "./pen.ts";
 
 /** Sets: sky colour, ground colour, then things standing about: [prop, x %, height in people, 0 far .. 1 near]. */
@@ -58,12 +58,13 @@ type SP = z.output<typeof Stage> & Directions & { stirs?: Stir[]; turned?: boole
 export const hOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === "crowd" ? 0.42 : it.body === "tall" ? 1.18 : it.body === "tiny" ? 0.7 : 1) * PERSON : "prop" in it ? propOf(it.prop).size * PERSON : (it.size / 100) * W) * s.scale;
 const depth = { back: 0.88, mid: 1, front: 1.15 };
 /** Where everything stands at a moment, and a camera that keeps lettering whole. */
-export const blocking = (c: SceneCtx<SP & Record<string, unknown>>, t: number) => {
+export const blocking = (c: SceneCtx<SP & Record<string, unknown>>, t: number) => { const v = holdSigns(c.params, c.dur, (u) => stand(c, u), t), bare = new Set(v.items.flatMap((it, i) => ("prop" in it && it.label ? [i] : [])).filter((_, k) => v.hidden.has(k))); return { ...v, bare, readable: v.hidden.size && c.params.frame ? v.readable.filter((_, k) => !v.hidden.has(k)) : v.readable }; };
+const stand = (c: SceneCtx<SP & Record<string, unknown>>, t: number) => {
   const p = c.params, cue = (a: any) => c.cue(a), given: Any[] = [...p.sketches, ...p.props, ...p.actors], lead = carriers(given), items: Any[] = lead.some((j) => j >= 0) ? given.map((it, i) => (lead[i]! >= 0 ? { ...it, layer: given[lead[i]!]!.layer, over: it.layer === "front" && !seated(given[lead[i]!]) ? 1 : seated(given[lead[i]!]) ? -1 : 0 } : it)) : given;
   const st = items.map((it, i) => actAt({ ...it, carried: lead[i]! >= 0, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "standing" in it ? it.standing : 0 }, step(t) + 0.04, cue, hash(c.seed, i)));
   ride(items, st, lead, hOf as any);
   const find = (id: string) => { const i = items.findIndex((x) => x.id === id); return i < 0 ? null : st[i]!; }, readable: Readable[] = [], actors: Readable[] = [];
-  items.forEach((it, i) => { const q = st[i]!, h = hOf(it, q), base = { x: X(q.x), depth: depth[it.layer], alpha: q.alpha * (1 - q.clip) }; if ("prop" in it && it.label) { const z = Math.min(60, h * 0.24); readable.push({ ...base, y: Y(q.y) - h * (it.prop === "sign" ? 0.72 : 0.48), w: Math.min(Math.max(120, h * 0.86), it.label.length * z * 0.58), h: z * 1.3, name: `the label "${it.label}" on ${it.prop}` }); } else if ("kind" in it && it.kind === "figure") actors.push({ ...base, y: Y(q.y) - h / 2, w: h * 0.34, h, name: `figure "${it.id ?? it.name ?? i + 1}"` }); });
+  items.forEach((it, i) => { const q = st[i]!, h = hOf(it, q), base = { x: X(q.x), depth: depth[it.layer], alpha: q.alpha * (1 - q.clip) }; if ("prop" in it && it.label) { const full = hOf(it, { ...q, scale: q.size ?? q.scale }), b = signBox(it.label, full); readable.push({ ...base, y: Y(q.y) - h * (it.prop === "sign" ? 0.72 : 0.48), w: b.w, h: b.h, name: `the label "${it.label}" on ${it.prop}` }); } else if ("kind" in it && it.kind === "figure") actors.push({ ...base, y: Y(q.y) - h / 2, w: h * 0.34, h, name: `figure "${it.id ?? it.name ?? i + 1}"` }); });
   if (p.shaken && p.onItem !== undefined && st[p.onItem]) st[p.onItem]!.x += Math.sin(t * 40) * 0.4;
   if (p.turned && p.onItem !== undefined && st[p.onItem]) { st[p.onItem]!.dir = "viewer"; st[p.onItem]!.say = null; }
   const tt = step(t), facesOf = (i: number, whole: boolean): Face[] => {
@@ -114,7 +115,7 @@ const drawStir = (c: SceneCtx<any>, k: Stir, u: number) => {
 };
 const stirSfx = { passer: "footsteps", goose: "honk", plop: "thud", birds: "squeak", roll: "slide" } as const;
 export const drawStage = (c: SceneCtx<SP & Record<string, unknown>>) => {
-  const { g, params: p, theme: th, seed } = c, t = c.t, tt = step(t), b = wob(t), { items, st, find, cam, star } = blocking(c, t), { placed: laid, says } = layText(c);
+  const { g, params: p, theme: th, seed } = c, t = c.t, tt = step(t), b = wob(t), { items, st, find, cam, star, bare } = blocking(c, t), { placed: laid, says } = layText(c);
   setting(c, p.setting, (q) => lens(q, cam, 0.75, t, seed));
   for (const k of p.stirs ?? []) drawStir(c, k, t - c.cue(k.at));
   const L = { back: 0, mid: 1, front: 2 }, order = items.map((_, i) => i).sort((a, q) => L[items[a]!.layer] - L[items[q]!.layer] || ((items[a] as any).over ?? 0) - ((items[q] as any).over ?? 0) || Number(a === star) - Number(q === star) || st[a]!.y - st[q]!.y);
@@ -123,7 +124,7 @@ export const drawStage = (c: SceneCtx<SP & Record<string, unknown>>) => {
     saved(g, () => {
       lens(g, cam, depth[it.layer], t, seed); g.globalAlpha *= s.alpha; g.translate(X(s.x), Y(s.y)); if (s.clip > 0) { g.beginPath(); g.rect(-W, -H * 1.5, W * 2, H * 1.5 + 6); g.clip(); g.translate(0, s.clip * h * 1.2); }
       if (s.rot) { g.translate(0, -h * 0.08); g.rotate((s.rot * Math.PI) / 180); g.translate(0, h * 0.08); }
-      if ("prop" in it) { if (s.flip < 0 && !it.label) g.scale(-1, 1); drawThing(g, it.prop, h, { b, th, seed: hash(seed, i) % 999, label: it.label, set: s.set }); }
+      if ("prop" in it) { if (s.flip < 0 && !it.label) g.scale(-1, 1); drawThing(g, it.prop, h, { b, th, seed: hash(seed, i) % 999, label: bare.has(i) ? undefined : it.label, set: s.set }); }
       else if ("strokes" in it) { const k = (X(it.size) * s.scale) / 100, ls = c.memo(`sk${i}`, () => it.strokes.map((q) => ({ q, l: parseSvgPath(q.d) }))); g.scale(s.flip, 1); ls.forEach(({ q, l }, j) => l.forEach((pts, m) => { const v = pts.map(([x, y]): P => [(x - 50) * k, (y - 100) * k]); if (q.fill !== "none") shape(g, v, { fill: col(th, q.fill), line: q.line === "none" ? null : col(th, q.line), w: q.width, th, seed: j * 9 + m, b }); else if (q.line !== "none") marker(g, v, { color: col(th, q.line), w: q.width, seed: j * 9 + m, b }); })); }
       else if (it.kind === "crowd") { const n = Math.round(it.count), r = rng("crowd", i, seed), rows = Math.ceil(n / 12); Array.from({ length: n }, (_, k) => ({ x: X(it.width) * (((k % 12) + 0.5) / Math.min(12, n) - 0.5) + r.range(-14, 14), y: (Math.floor(k / 12) - rows + 1) * h * 0.3 + r.range(-8, 8), k, o: r() })).forEach((q) => mini(g, q.x, q.y, h, { color: col(th, it.colour), t: tt, seed: q.k + i * 100, th, arm: it.armed, down: q.o > s.set + 0.001 ? 1 : 0 })); }
       else { saved(g, () => { g.scale(s.flip, 1); drawFigure(g, it as any, s, PERSON * s.scale, { t: tt, b, th, seed: seedOf(it as any, 1), talk: !!s.say }); }); if (it.name) write(g, it.name, 0, 44, { size: 46, max: 330, lines: 1, th }); }

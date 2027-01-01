@@ -36,6 +36,8 @@ export const trace = (g: G, p: P[], close = false) => {
   for (let i = 0; i < p.length; i++) i ? g.lineTo(p[i]![0], p[i]![1]) : g.moveTo(p[0]![0], p[0]![1]);
   if (close) g.closePath();
 };
+/** Counts pieces of writing made of many strokes of text, so that a test reading the pictures can tell them apart. */
+export const lettering = { piece: 0 };
 export const saved = (g: G, f: () => void) => { g.save(); try { f(); } finally { g.restore(); } };
 
 export const wrap = (g: G, text: string, maxW: number): string[] => {

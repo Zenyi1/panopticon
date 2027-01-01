@@ -101,8 +101,8 @@ test("leaving an optional value out leaves it out", () => {
 test("things the viewer could not see or read are reported with a way out", () => {
   const say = "The door opened slowly and somebody walked in.", look = (style: string, params: Record<string, unknown>) => validateScript(style, script([[say, "stage", params]])).join("\n");
   const plank = { type: "rect", center: [0, 0], w: 6, h: 6 };
-  assert.match(look("chalk-vector", { fit: "none", objects: [plank, { type: "text", at: [0, -7], text: "too low" }] }), /too low.*under the captions.*fit/s);
-  assert.match(look("chalk-vector", { objects: [plank, { type: "text", at: [0, 0], text: "one thing" }, { type: "text", at: [0, 0.1], text: "another" }] }), /on top of each other.*units/s);
+  assert.equal(look("chalk-vector", { fit: "none", objects: [plank, { type: "text", at: [0, -7], text: "too low" }] }), "", "the board is framed whatever its units are");
+  assert.match(look("chalk-vector", { objects: [plank, { type: "text", id: "a", at: [0, 0], text: "one thing" }, { type: "text", at: [0, 0.1], text: "another" }], steps: [{ at: 0, do: "move", target: "a", by: [0, 0.1] }] }), /on top of each other.*units/s);
   assert.match(look("chalk-vector", { objects: [plank, { type: "text", at: [-2, 2.6], text: "far corner" }], steps: [{ at: 0.05, do: "camera", x: 2, y: -2, zoom: 4, dur: 0.3 }] }), /far corner.*zoom/s);
   assert.equal(look("chalk-vector", { objects: [plank, { type: "text", at: [0, 0], text: "on a plank" }] }), "", "writing on a shape is fine");
   for (const style of ["ink-noir", "stick-deadpan"]) {

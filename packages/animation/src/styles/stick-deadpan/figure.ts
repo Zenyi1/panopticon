@@ -1,4 +1,4 @@
-import { saved, type G } from "../../engine/canvas.ts";
+import { canvas, fit, font, saved, type G } from "../../engine/canvas.ts";
 import type { Feel, ItemState } from "../../engine/acting.ts";
 import { hash, noise, rng, TAU, type P } from "../../engine/math.ts";
 import { ellipse, spline } from "../../engine/paths.ts";
@@ -78,12 +78,16 @@ export const drawHead = (g: G, R: number, look: Look, feel: Feel, dir: ItemState
 };
 
 /** A prop in felt tip, `h` px tall, standing on y = 0. `set` opens doors, tilts and so on by a simple lean. */
+const labelFit = (h: number) => ({ size: Math.min(60, h * 0.24), max: Math.max(120, h * 0.86) });
+const signs = new Map<string, { w: number; h: number }>();
+/** How large the lettering of a labelled thing of this height comes out. */
+export const signBox = (label: string, h: number) => { const key = `${label}|${Math.round(h)}`; let b = signs.get(key); if (!b) { const o = labelFit(Math.round(h)), g = canvas(4, 4).g, f = fit(g, "MaliB", label, o.max, o.size * 3.36 + 2, o.size, 22, 1.12); g.font = font("MaliB", f.size); b = { w: Math.max(...f.lines.map((l) => g.measureText(l).width)) + 14, h: f.lines.length * f.lh }; if (signs.size > 300) signs.clear(); signs.set(key, b); } return b; };
 export const drawThing = (g: G, name: string, h: number, o: { b: number; th: Theme; seed: number; label?: string; set?: number; w?: number }) => {
   const k = h / 100, { th, b, seed } = o;
   saved(g, () => {
     if (o.set) g.rotate(o.set * 0.35);
     propOf(name).parts.forEach((p, i) => p.lines.forEach((l, j) => { const q = l.map(([x, y]): P => [(x - 50) * k, (y - 100) * k]); if (p.tone === null) marker(g, q, { color: th.ink!, w: Math.max(3, o.w ?? 5.5), seed: seed + i * 5 + j, b, wild: 0.7 }); else shape(g, q, { fill: col(th, p.colour), th, seed: seed + i * 5 + j, b, w: o.w ?? 6.5, wild: 0.8 }); }));
-    if (o.label) write(g, o.label, 0, name === "sign" ? -h * 0.72 : -h * 0.48, { size: Math.min(60, h * 0.24), max: Math.max(120, h * 0.86), th, lines: 3 });
+    if (o.label) write(g, o.label, 0, name === "sign" ? -h * 0.72 : -h * 0.48, { ...labelFit(h), th, lines: 3 });
   });
 };
 
