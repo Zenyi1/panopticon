@@ -21,6 +21,22 @@ export const lettering = (scene: SceneSpec) => [...new Set(strings(scene, readab
 /** Ids and choices, which say what is drawn. */
 export const drawn = (scene: SceneSpec) => [...new Set(strings(scene, (k, v) => !readable(k, v) && !/^(at|.*At|d|sfx|id|on|follow|fill|line|transition)$/.test(k) && v.length > 1))];
 
+/** Parameters that only an animator cares about. */
+const TECHNICAL = /^(d|fill|line|colou?r|transition|sfx|sounds?|captions|id)$/;
+/** A shot in words: who and what is there, what they do and when. No coordinates, sizes or colours. */
+export function plainShot(scene: SceneSpec): string {
+  const say = (v: unknown, key: string): string => {
+    if (/^(at|.*At)$/.test(key)) return typeof v === "string" ? `when "${v}" is said` : typeof v === "number" ? `${Math.round(v * 100)}% into the shot` : "";
+    if (TECHNICAL.test(key) && key !== "id") return "";
+    if (typeof v === "string") return v.trim() ? `${key}: ${v}` : "";
+    if (v === true) return key;
+    if (Array.isArray(v)) { const xs = v.map((x) => typeof x === "string" ? x : say(x, "")).filter(Boolean); return xs.length ? `${key ? `${key}: ` : ""}${xs.join("; ")}` : ""; }
+    if (v && typeof v === "object") { const xs = Object.entries(v).map(([k, x]) => say(x, k)).filter(Boolean); return xs.length ? `${key ? `${key} ` : ""}(${xs.join(", ")})` : ""; }
+    return "";
+  };
+  return `${scene.template} ${say(scene.params ?? {}, "")}`.trim();
+}
+
 const norm = (s: string) => ` ${words(s).join(" ")} `;
 /** Every place whose words contain the phrase. Very short phrases say too little to search for. */
 export function placesWith(s: Script, phrase: string): Place[] {

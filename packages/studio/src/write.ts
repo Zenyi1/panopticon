@@ -2,7 +2,8 @@ import { Script, type ChannelConfig, type Idea, type Store, type Video } from "@
 import { z } from "zod";
 import type { StudioDeps } from "./deps.ts";
 import { critiquePrompt, repairPrompt, revisePrompt, shotsPrompt, writePrompt, type WriteContext } from "./prompts.ts";
-import { applyPatch, holdOf, lengthRange, narrationOf, pace, predictSeconds, spokenWords, type Patch } from "./text.ts";
+import { activityProblems, MAX_BEAT_WORDS, MAX_HOLD, plannedNarration } from "./pacing.ts";
+import { applyPatch, lengthRange, narrationOf, pace, predictSeconds, spokenWords, type Patch } from "./text.ts";
 
 /** Something about the content itself is not good enough. Handled by a rewrite, not by trying the same thing again. */
 export class QualityError extends Error { constructor(readonly reasons: string[]) { super(reasons.join("; ")); } }
@@ -11,7 +12,8 @@ const LLM = { timeoutMs: 900_000 };
 const MAX_REPAIRS = 3;
 const Beat = Script.shape.beats.element;
 const PatchSchema = z.object({ title: z.string().max(100).optional(), description: z.string().optional(), remove: z.array(z.string()).default([]), beats: z.array(Beat.extend({ after: z.string().optional() })).default([]) });
-const Notes = z.object({ notes: z.array(z.object({ beat: z.string().default("whole script"), problem: z.string(), fix: z.string() })).max(12) });
+const Notes = z.object({ notes: z.array(z.object({ beat: z.string().default("whole script"), problem: z.string(), fix: z.string() })).max(12), hook: z.boolean(), rises: z.array(z.string()), flat: z.array(z.string()) });
+const MIN_RISES = 3;
 
 export async function writeContext(store: Store, c: ChannelConfig, video: Video, d: StudioDeps): Promise<WriteContext> {
   const idea: Idea | undefined = video.ideaId ? store.get("ideas", { id: video.ideaId }) : undefined;
@@ -45,13 +47,16 @@ export async function problemsWith(store: Store, c: ChannelConfig, s: Script, d:
   for (const b of s.beats) {
     if (!/\p{L}|\p{N}/u.test(b.narration)) out.push(`beat ${b.id}: narration is empty; every beat must say something`);
     if (/[[\]*_#]|\((?:pause|beat|music|sfx|silence|laughs?)[^)]*\)|\p{Extended_Pictographic}/iu.test(b.narration)) out.push(`beat ${b.id}: narration contains markup or stage directions; it must be only what is spoken`);
-    if (spokenWords(b.narration, c.language) > 55) out.push(`beat ${b.id}: too long for one shot; split it`);
+    if (spokenWords(b.narration, c.language) > MAX_BEAT_WORDS) out.push(`beat ${b.id}: ${spokenWords(b.narration, c.language)} spoken words are too many for one beat (at most ${MAX_BEAT_WORDS}); split it`);
     if (ids.has(b.id) && !out.some((p) => p.includes("used twice"))) out.push(`beat id ${b.id} is used twice`);
     ids.add(b.id);
   }
-  if (holdOf(s) > 10) out.push(`holds add up to ${holdOf(s).toFixed(1)} s of silence; keep them under 10 s in total`);
+  const holds = s.beats.filter((b) => (b.holdSeconds ?? 0) > 0);
+  if (holds.length > 1 || holds.some((b) => b.holdSeconds > MAX_HOLD)) out.push(`silence in ${holds.map((b) => `${b.id} (${b.holdSeconds} s)`).join(", ")}: set "holdSeconds" to 0 everywhere except one beat, the biggest moment, with at most ${MAX_HOLD} s`);
   const { min, max } = lengthRange(c), sec = predictSeconds(store, c, s);
   if (withLength && (sec < min + 1 || sec > max - 1)) out.push(lengthProblem(store, c, s, sec));
+  // a shot can only be timed once its parameters are valid
+  if (withLength && out.every((p) => !/^beat \d+ \(/.test(p) || isLayout(p))) out.push(...await activityProblems(c, s, plannedNarration(store, c, s), d, "planned"));
   return out;
 }
 
@@ -98,6 +103,23 @@ export async function repair(store: Store, c: ChannelConfig, x: WriteContext, sc
   return s;
 }
 
+/** The editor's findings as work for the writer, with the story rules counted rather than trusted to its taste. */
+function editorNotes(r: z.infer<typeof Notes>): string[] {
+  const rises = new Set(r.rises).size;
+  return [
+    ...r.notes.map((n) => `${n.beat}: ${n.problem} Fix: ${n.fix}`),
+    ...(r.hook ? [] : ["The first two seconds do not hook. Put the strange fact, the danger or the puzzle into the first six words."]),
+    ...(rises >= MIN_RISES ? [] : [`The stakes rise only ${rises} time${rises === 1 ? "" : "s"}${rises ? ` (${[...new Set(r.rises)].join(", ")})` : ""}. They must rise at least ${MIN_RISES} times, each step clearly bigger.`]),
+    ...(r.flat.length ? [`Nothing happens in ${r.flat.join(", ")}. Give each an event or new information, or cut it.`] : []),
+  ];
+}
+
+/** A full rewrite from notes, for faults in the story that patching lines cannot solve. */
+export async function rewrite(store: Store, c: ChannelConfig, x: WriteContext, script: Script, notes: string[], d: StudioDeps): Promise<Script> {
+  const s = tidy(await d.ask({ ...revisePrompt(x, script, notes, []), schema: Script, ...LLM }), c);
+  return repair(store, c, x, s, await problemsWith(store, c, s, d), d);
+}
+
 export type Draft = { script: Script; stage: "written" | "reviewed"; notes?: string[] };
 /**
  * Write, have an independent editor tear it apart, revise, then fix technical problems.
@@ -108,8 +130,8 @@ export async function writeScript(store: Store, c: ChannelConfig, video: Video, 
   let draft = saved;
   if (!draft) save(draft = { stage: "written", script: tidy(await d.ask({ ...writePrompt(x), schema: Script, ...LLM }), c) });
   if (draft.stage === "written" && !draft.notes) {
-    const { notes } = await d.ask({ ...critiquePrompt(x, draft.script), schema: Notes, ...LLM });
-    save(draft = { ...draft, notes: notes.map((n) => `${n.beat}: ${n.problem} Fix: ${n.fix}`) });
+    const r = await d.ask({ ...critiquePrompt(x, draft.script), schema: Notes, ...LLM });
+    save(draft = { ...draft, notes: editorNotes(r) });
   }
   if (draft.stage === "written") {
     const technical = await problemsWith(store, c, draft.script, d);

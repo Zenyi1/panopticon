@@ -16,11 +16,18 @@ export function lengthRange(c: ChannelConfig) {
   const min = Math.max(61.5, c.targetSeconds.min);
   return { min, max: Math.max(c.targetSeconds.max, min + 8) };
 }
-const paceKey = (c: ChannelConfig) => `studio:wps:${c.voice.id}:${c.voice.speed}`;
-/** Spoken words per second for this voice, pauses included. Starts as an estimate and is measured from then on. */
-export const pace = (store: Store, c: ChannelConfig) => Number(store.setting(paceKey(c))) || 2.75 * c.voice.speed;
-export function recordPace(store: Store, c: ChannelConfig, script: Script, durationSec: number) {
-  const wps = spokenWords(narrationOf(script), c.language) / Math.max(1, durationSec - holdOf(script));
+const paceKey = (c: ChannelConfig) => `studio:pace:${c.voice.id}`;
+/** Words per second at speed 1. Starts as an estimate and is measured from then on. */
+const natural = (store: Store, c: ChannelConfig) => Number(store.setting(paceKey(c))) || 2.75;
+/** The channel's speed, moved only when that voice would otherwise leave the brisk range. */
+export function readingSpeed(store: Store, c: ChannelConfig) {
+  const wpm = natural(store, c) * c.voice.speed * 60, aim = wpm < 180 ? 184 : wpm > 200 ? 196 : wpm;
+  return Number(Math.min(1.35, Math.max(0.8, c.voice.speed * aim / wpm)).toFixed(3));
+}
+/** Spoken words per second for this voice, pauses included. */
+export const pace = (store: Store, c: ChannelConfig) => natural(store, c) * readingSpeed(store, c);
+export function recordPace(store: Store, c: ChannelConfig, script: Script, durationSec: number, speed: number) {
+  const wps = spokenWords(narrationOf(script), c.language) / Math.max(1, durationSec - holdOf(script)) / speed;
   if (wps < 1 || wps > 6) return;
   const old = Number(store.setting(paceKey(c)));
   store.setSetting(paceKey(c), (old ? old * 0.6 + wps * 0.4 : wps).toFixed(3));

@@ -14,12 +14,12 @@ const go = async (o: Record<string, unknown> = {}, tweak?: (w: World) => void) =
 test("a good video passes every stage and records its checks", async () => {
   const { r, w, s, v } = await go();
   assert.equal(r.status, "ready", r.error ?? "");
-  assert.deepEqual(w.calls, ["write", "critique", "revise", "rules", "narrate", "render"]);
+  assert.deepEqual(w.calls, ["write", "critique", "revise", "watch", "rules", "narrate", "render"]);
   assert.equal(r.quality?.passed, true);
-  for (const name of ["Length", "File", "Loudness", "No black screen", "No frozen picture", "Captions", "Channel rules", "Different words from earlier videos", "Different pictures from earlier videos"]) assert.ok(r.quality!.checks.some((c) => c.name === name), name);
+  for (const name of ["Length", "Pace", "Ending", "File", "Loudness", "No black screen", "No frozen picture", "Captions", "Channel rules", "Different words from earlier videos", "Different pictures from earlier videos"]) assert.ok(r.quality!.checks.some((c) => c.name === name), name);
   assert.ok(r.durationSec! > 60 && r.filePath && r.thumbnailPath);
   assert.equal(s.setting(`studio:work:${v.id}`), undefined);
-  assert.ok(Number(s.setting("studio:wps:am_michael:1")) > 2);
+  assert.ok(Number(s.setting("studio:pace:am_michael")) > 2);
 });
 
 test("review is used when the channel asks for it", async () => {
@@ -31,7 +31,7 @@ test("length: small misses change the reading speed, larger ones the text", asyn
   assert.equal(near.r.status, "ready", near.r.error ?? "");
   assert.ok(!near.w.calls.includes("repair"));
   assert.ok(near.r.durationSec! >= 75);
-  const far = await go({}, (w) => { w.wps = 3.9; w.answers.repair = () => ({ beats: script(330, 2).beats }); });
+  const far = await go({ targetSeconds: { min: 86, max: 94 } }, (w) => { w.wps = 4.4; w.answers.repair = () => ({ beats: script(313, 2, 11).beats }); });
   assert.equal(far.r.status, "ready", far.r.error ?? "");
   assert.ok(far.w.calls.includes("repair"));
   const never = await go({}, (w) => { w.wps = 6; });
@@ -40,7 +40,7 @@ test("length: small misses change the reading speed, larger ones the text", asyn
 });
 
 test("a channel that asks for less than a minute still gets more than a minute", async () => {
-  const { r } = await go({ targetSeconds: { min: 30, max: 45 } }, (w) => { w.answers.write = () => script(180); w.answers.revise = () => script(180, 2); });
+  const { r } = await go({ targetSeconds: { min: 30, max: 45 } }, (w) => { w.answers.write = () => script(200); w.answers.revise = () => script(200, 2); });
   assert.equal(r.status, "ready", r.error ?? "");
   assert.ok(r.durationSec! > 60.5);
 });
@@ -92,7 +92,7 @@ test("a crash in the middle of writing keeps the calls already paid for", async 
   assert.equal((await produceVideo(s, c, v.id, w.deps)).status, "scripting");
   delete w.answers.revise; w.calls.length = 0; w.clock.t += 10 * 60_000;
   assert.equal((await produceVideo(s, c, v.id, w.deps)).status, "ready");
-  assert.deepEqual(w.calls.slice(0, 2), ["revise", "rules"]);
+  assert.deepEqual(w.calls.slice(0, 2), ["revise", "watch"]);
 });
 
 test("the same error is tried a bounded number of times; an outage does not use those up", async () => {
@@ -117,7 +117,7 @@ test("two runners never work on the same video, and a dead one does not block it
 
 test("the owner rejecting a video in production stops it", async () => {
   const s = store(), c = channel(), w = world(), v = start(s, c);
-  w.answers.critique = () => { s.update("videos", { id: v.id }, { status: "rejected" }); return { notes: [] }; };
+  w.answers.critique = () => { s.update("videos", { id: v.id }, { status: "rejected" }); return { notes: [], hook: true, rises: ["b2", "b4", "b6"], flat: [] }; };
   assert.equal((await produceVideo(s, c, v.id, w.deps)).status, "rejected");
   assert.ok(!w.calls.includes("narrate"));
 });

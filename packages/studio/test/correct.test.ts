@@ -6,7 +6,7 @@ import { applyFixes, lettering, placesWith, toPlace } from "../src/places.ts";
 import { channel, idea, script, store, world, type World } from "./fakes.ts";
 
 const LINE = "Then James died and Drebbel lost the one customer who liked being amazed.";
-const base = (n = 230): Script => { const s = script(n, 2); return { ...s, title: "The one customer who liked it", description: "He had the one customer who liked being amazed.",
+const base = (n = 270): Script => { const s = script(n, 2); return { ...s, title: "The one customer who liked it", description: "He had the one customer who liked being amazed.",
   beats: s.beats.map((b, i) => i === 4 ? { ...b, narration: LINE, scene: { template: "stage", params: { actors: [{ id: "king", actions: [{ at: "James died +0.4", do: "fall" }, { at: "liked being amazed", do: "sit" }] }] } } }
     : i === 7 ? { ...b, scene: { template: "stage", params: { labels: [{ text: "the one customer who liked being amazed", at: 0.5 }], prop: "boat" } } } : b) }; };
 const claim = (o: object) => ({ claim: "c", verdict: "overstated", quote: "the one customer who liked being amazed", where: ["b5"], why: "He had others.", safe: [{ where: "b5", text: "Then James died and Drebbel lost his best royal customer." }], ...o });
@@ -88,10 +88,10 @@ test("an unfixable beat may be dropped when the length still fits, and not other
     w.answers.facts = (n) => n === 1 ? { claims: [claim({ verdict: "wrong", quote: "abc def ghi", where: ["b6"] })] } : fine;
     w.answers.correct = () => ({ drop: ["b6", "b2"] });
   });
-  const long = await drop(260);
+  const long = await drop(300);
   assert.equal(long.r.status, "ready", long.r.error ?? "");
   assert.deepEqual(long.r.script!.beats.map((b) => b.id), ["b1", "b2", "b3", "b4", "b5", "b7", "b8", "b9", "b10"]); // b2 was not flagged
-  const short = await drop(230);
+  const short = await drop(250);
   assert.equal(short.r.status, "failed"); assert.equal(short.r.script!.beats.length, 10);
 });
 

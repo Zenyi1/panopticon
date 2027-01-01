@@ -78,7 +78,7 @@ export function mediaChecks(c: ChannelConfig, s: Script, n: Narration, m: MediaR
 }
 
 /** Problems a rewrite can solve, as notes for the writer. */
-const SCRIPT_FAULTS = new Set(["Different words from earlier videos", "Different pictures from earlier videos", "Channel rules", "Facts", "Length", "No black screen", "No frozen picture"]);
+const SCRIPT_FAULTS = new Set(["Different words from earlier videos", "Different pictures from earlier videos", "Channel rules", "Facts", "Ending", "Pace", "Length", "No black screen", "No frozen picture"]);
 export function verdict(checks: Check[], n?: Narration): Verdict {
   const bad = checks.filter((x) => !x.passed);
   const where = (d: string) => n ? d.replace(/([\d.]+) to ([\d.]+) s/g, (m, a) => { const b = n.beats.find((x) => Number(a) < x.end); return b ? `${m} (beat ${b.beatId})` : m; }) : d;

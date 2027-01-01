@@ -16,7 +16,7 @@ from kokoro_onnx.tokenizer import Tokenizer
 RATE = 24000
 DURATIONS = b"/encoder/Clip_output_0"
 CHUNK = 330  # phonemes per pass: long enough for steady prosody, well under the 510 limit
-LEAD_IN, TAIL = 0.15, 0.45
+LEAD_IN, TAIL = 0.08, 0.35
 
 
 def field(number, body):
@@ -144,7 +144,27 @@ def heard(audio, spans):
 
 def gap_after(text):
     t = text.rstrip("”\" ")
-    return 0.55 if t.endswith("…") else 0.38 if t.endswith((".", "!", "?")) else 0.2 if t.endswith((",", ";", ":", "—")) else 0.05
+    return 0.34 if t.endswith("…") else 0.24 if t.endswith((".", "!", "?")) else 0.16 if t.endswith((",", ";", ":", "—")) else 0.03
+
+
+def tighten(audio, spans, says):
+    """The model rests about 0.4 s at every full stop. Take the middle out of pauses longer than the text needs."""
+    order, parts, at, gone = list(spans), [], 0, 0
+    moved = {order[0]: list(spans[order[0]])} if order else {}
+    for a, b in zip(order, order[1:]):
+        end, start = spans[a][1], spans[b][0]
+        extra = int(start - end - max(0.12, gap_after(says[a])) * RATE)
+        if extra > 0.02 * RATE:
+            cut = int((end + start - extra) / 2)
+            f = min(96, extra // 2)
+            head = audio[at:cut].copy()
+            if f and len(head) >= f:  # cross into the later part of the same silence, so the join cannot click
+                ramp = np.linspace(0, 1, f, dtype=np.float32)
+                head[-f:] = head[-f:] * (1 - ramp) + audio[cut + extra - f:cut + extra] * ramp
+            parts.append(head)
+            at, gone = cut + extra, gone + extra
+        moved[b] = [spans[b][0] - gone, spans[b][1] - gone]
+    return np.concatenate([*parts, audio[at:]]), moved
 
 
 def main():
@@ -209,6 +229,7 @@ def main():
                 s = spans.setdefault((k, w), [edge[t + 1], edge[t + 2]])
                 s[1] = edge[t + 2]
         heard(audio, spans)
+        audio, spans = tighten(audio, spans, {(k, w): beats[p[k][0]]["words"][w]["say"] for k, w in spans})
         ranges = [[min(s[0] for (q, _), s in spans.items() if q == k), max(s[1] for (q, _), s in spans.items() if q == k)] for k in range(len(p))]
         for k, (i, _) in enumerate(p):
             a = max(0, ranges[k][0] - 0.12 * RATE) if k == 0 else quietest(audio, ranges[k - 1][1], ranges[k][0])
@@ -242,7 +263,7 @@ def main():
             at += len(clip) / RATE
             trailing = len(clip) / RATE - last
             if n < len(clips[i]) - 1:
-                silence(max(0, 0.3 - trailing - clips[i][n + 1][1]))
+                silence(max(0, 0.2 - trailing - clips[i][n + 1][1]))
         starts.append(shot)
         lead = clips[i + 1][0][1] if i + 1 < len(beats) and clips[i + 1] else 0
         silence((max(0, b["gap"] - trailing - lead) if clips[i] else 0) + b["hold"])
