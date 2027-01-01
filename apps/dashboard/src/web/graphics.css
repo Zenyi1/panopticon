@@ -1,0 +1,32 @@
+/* Only what Astryx has no component for: the 24-hour strip, the charts, and the edge of calendar entries. Tokens only. */
+.horizon { --lane: calc(var(--spacing-12) * 2.4); padding: var(--spacing-3) var(--spacing-5) var(--spacing-2) var(--spacing-4); background: var(--color-background-muted); border-radius: var(--radius-container); }
+.lane { display: grid; grid-template-columns: var(--lane) 1fr; align-items: center; }
+.track { position: relative; height: var(--size-element-md); display: flex; align-items: center; }
+.lane:not(.hours) .track::before { content: ""; position: absolute; inset-inline: 0; height: var(--border-width); background: var(--color-border-emphasized); }
+.track .none { position: relative; background: var(--color-background-muted); padding-inline-end: var(--spacing-2); }
+.hours .track { height: var(--spacing-5); font-size: var(--text-supporting-size); color: var(--color-text-secondary); font-variant-numeric: tabular-nums; } .hours .track > span { position: absolute; } .hours .mid { transform: translateX(-50%); }
+.pip { position: absolute; width: var(--spacing-3); height: var(--spacing-3); border-radius: var(--radius-full); background: var(--color-icon-purple); color: var(--color-background-surface); outline: 2px solid var(--color-background-muted); transform: translateX(-50%); font-size: var(--text-supporting-size); font-weight: var(--font-weight-semibold); display: grid; place-items: center; cursor: default; }
+.pip.many { width: auto; min-width: var(--spacing-5); height: var(--spacing-5); padding-inline: var(--spacing-1); }
+.pip.yours { background: var(--color-accent); color: var(--color-on-accent); } .pip.held { background: var(--color-icon-secondary); }
+.pip:focus-visible { outline-color: var(--color-accent); } .pip:hover, .pip:focus-visible { z-index: 5; }
+.tip { position: absolute; z-index: 5; display: grid; gap: var(--spacing-1); width: max-content; max-width: calc(var(--spacing-12) * 8); padding: var(--spacing-2) var(--spacing-3); background: var(--color-background-popover); border-radius: var(--radius-element); box-shadow: var(--shadow-med); pointer-events: none; text-align: start; }
+.pip .tip { display: none; top: calc(100% + var(--spacing-2)); left: 0; } .pip.left .tip { left: auto; right: 0; } .pip:hover .tip, .pip:focus-visible .tip { display: grid; }
+
+.plot { position: relative; } .plot svg { display: block; width: 100%; height: auto; overflow: visible; } .plot .tip { top: 0; }
+.plot text { fill: var(--color-text-secondary); font-size: var(--text-supporting-size); font-variant-numeric: tabular-nums; }
+.plot .grid { stroke: var(--color-border); } .plot .axis { stroke: var(--color-border-emphasized); } .plot .hit { fill: transparent; } .plot g:focus-visible { outline: none; } .plot g.on .hit { fill: var(--color-overlay-hover); }
+.youtube { --series: var(--color-data-categorical-blue); } .tiktok { --series: var(--color-data-categorical-orange); } .instagram { --series: var(--color-data-categorical-teal); }
+.fill { fill: var(--series); } .swatch { width: var(--spacing-3); height: var(--spacing-3); border-radius: var(--radius-data-key, 2px); background: var(--series); } .key { width: var(--spacing-3); height: 2px; background: var(--series); }
+.spark { display: block; fill: none; stroke: var(--color-icon-secondary); stroke-width: 1.5; } .spark .wash { fill: var(--color-overlay-pressed); stroke: none; }
+.scorebar { position: relative; display: block; height: var(--spacing-3); border-inline-start: 0; } .scorebar::after { content: ""; position: absolute; left: 50%; inset-block: -2px; width: 1px; background: var(--color-icon-secondary); }
+.scorebar i { position: absolute; inset-block: 2px; } .scorebar .up { background: var(--color-data-categorical-blue); border-radius: 0 var(--radius-inner) var(--radius-inner) 0; } .scorebar .down { background: var(--color-data-categorical-red); border-radius: var(--radius-inner) 0 0 var(--radius-inner); }
+
+/* Solid edge: decided. Dashed edge: still open to an answer. */
+.entry { border-inline-start: 3px solid var(--color-border-emphasized); } .entry.auto { border-inline-start-color: var(--color-icon-purple); } .entry.you { border-inline-start-color: var(--color-accent); } .entry.proposed { border-inline-start-style: dashed; }
+.stale { opacity: .55; }
+.player { width: 100%; aspect-ratio: 9 / 16; border-radius: var(--radius-container); background: var(--color-background-muted); } video.player { display: block; }
+
+/* Sticky positions count from inside the page's padding, hence the minus. Column headings and the ideas bar stay in view while a long page scrolls. */
+.pinned { position: sticky; top: calc(-1 * var(--spacing-6)); z-index: 3; background: var(--color-background-surface); }
+.sticky thead th { position: sticky; top: calc(-1 * var(--spacing-6)); z-index: 2; background: var(--color-background-surface); }
+li[id^="idea_"] { scroll-margin-block: calc(var(--spacing-12) * 1.5) var(--spacing-4); }

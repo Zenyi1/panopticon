@@ -1,73 +1,92 @@
 import { useState } from "react";
+import { Button } from "@astryxdesign/core/Button";
+import { Code } from "@astryxdesign/core/Code";
+import { HStack, LayoutPanel, StackItem, VStack } from "@astryxdesign/core/Layout";
+import { Link } from "@astryxdesign/core/Link";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
+import { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@astryxdesign/core/Table";
+import { Heading, Text } from "@astryxdesign/core/Text";
 import type { ChannelPage, State } from "../../server/data.ts";
 import { DailyViews, ScoreBar } from "../charts.tsx";
 import type { IdeaDraft } from "../idea.tsx";
 import { act, cap, num, pct, useData, when, words } from "../lib.ts";
-import { ChannelPause, Dialog, Icon, Loading, Status, Unknown } from "../ui.tsx";
+import { Block, ChannelPause, Dialog, Empty, Hint, Icon, Loading, Muted, Page, Status, Titled, Unknown, ZoneNote } from "../ui.tsx";
 import { AccountPanel } from "./account.tsx";
 import { VideoTable } from "./videos.tsx";
 
 type Playbook = ChannelPage["playbooks"][number];
 const TRAIT: Record<string, string> = { format: "Format", hookType: "Opening", topicCluster: "Topic", pacing: "Pace", endingType: "Ending", slot: "Time" };
+const Stat = ({ label, value, why, note }: { label: string; value: string | number | null; why?: string; note: string }) => (
+  <StackItem size="fill"><Muted display="block">{label}</Muted><Text type="display-3" display="block" hasTabularNumbers>{value === null ? <Unknown why={why} /> : value}</Text><Hint>{note}</Hint></StackItem>
+);
 
 export function Channel({ id, state, openIdea }: { id: string; state: State; openIdea: (d: IdeaDraft) => void }) {
   const { data: d, error } = useData<ChannelPage>(`/channels/${id}`, 30_000);
   if (!d || d.config.id !== id) return <Loading error={error} />;
   const c = d.config, s = d.stats, delta = s.views28 !== null && s.viewsPrev28 ? s.views28 / s.viewsPrev28 - 1 : null;
   return (
-    <>
-      <div className="pagehead"><h1>{c.name}</h1><span className="muted">{c.niche}</span>
-        {!c.active ? <Status tone="quiet" icon="dash">Closed</Status> : d.paused ? <Status tone="warn" icon="pause">Paused, posting included</Status> : state.paused ? <Status tone="quiet" icon="pause">Everything is paused</Status> : null}
-        <span className="push actions"><button onClick={() => void act("POST", `/channels/${id}/suggest`, { count: 3 }, "Asked for 3 ideas. They appear in a few minutes")}>Ask for 3 ideas</button><button onClick={() => openIdea({ channelId: id })}>Add idea</button>{c.active && <ChannelPause id={id} name={c.name} paused={d.paused} />}</span></div>
-      <dl className="stats">
-        <div><dt>Views, last 28 days</dt><dd>{s.views28 === null ? <Unknown why="No numbers yet" /> : num(s.views28)}</dd><small>{delta === null ? "No earlier period to compare" : `${delta >= 0 ? "Up" : "Down"} ${Math.abs(Math.round(delta * 100))}% on the 28 days before`}</small></div>
-        <div><dt>Typical video</dt><dd>{s.median === null ? <Unknown why="No video is 3 days old yet" /> : num(s.median)}</dd><small>{s.medianOf ? `Median views of ${s.medianOf} videos over 3 days old` : "Needs videos over 3 days old"}</small></div>
-        <div><dt>Watched on average</dt><dd>{s.retention === null ? <Unknown /> : pct(s.retention)}</dd><small>{s.retentionOf ? `From ${s.retentionOf} posts that report it` : "Not reported yet"}</small></div>
-        <div><dt>Ideas waiting</dt><dd>{d.ideas}</dd><small>{d.making ? `${d.making} in production` : "None in production"}</small></div>
-      </dl>
-      <div className="split">
-        <div>
-          {d.daily ? <DailyViews days={d.daily.slice(-28)} /> : <section><h2>Views</h2><p className="empty">No numbers yet. They are read from the platforms every 3 hours once something is posted.</p></section>}
-          <Traits d={d} />
-          <Playbooks id={id} list={d.playbooks} />
-          <section><h2>Latest videos</h2>{d.videos.length ? <><VideoTable rows={d.videos} hideChannel /><p><a href={`#/videos/all/${id}`}>All videos of this channel</a></p></> : <p className="empty">None yet.</p>}</section>
-        </div>
-        <aside>
-          <section><h2>Coming up</h2>{d.upcoming.length ? <ul className="plainrows">{d.upcoming.map((e) => <li key={e.at}><span className="nowrap">{cap(when(e.at))}</span><span>{e.title}</span></li>)}</ul> : <p className="empty">Nothing in the next 7 days.</p>}<p><a href="#/schedule">Open the schedule</a></p></section>
-          <section><h2>Accounts and earning</h2>{d.accounts.map((a) => <AccountPanel key={a.platform} a={a} apps={d.apps} />)}</section>
-          <section className="config"><h2>Settings</h2><p className="hint">Read from <code>{d.file}</code>. Edit that file to change them.</p>
-            <dl><dt>Brief</dt><dd>{c.brief}</dd>{c.guardrails.length > 0 && <><dt>Never</dt><dd><ul>{c.guardrails.map((g) => <li key={g}>{g}</li>)}</ul></dd></>}
-              <dt>Style</dt><dd>{d.style ? `${d.style.name}: ${d.style.description}` : c.style}</dd><dt>Voice</dt><dd>{c.voice.id}, speed {c.voice.speed}</dd>
-              <dt>Formats</dt><dd><ul>{c.formats.map((f) => <li key={f.id}><b>{words(f.id)}</b> {f.description}</li>)}</ul></dd>
-              <dt>Posts at</dt><dd>{c.schedule.slots.join(", ")} ({c.schedule.timezone}), {c.schedule.days.length === 7 ? "every day" : c.schedule.days.map((n) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][n]).join(", ")}</dd>
-              <dt>Length</dt><dd>{c.targetSeconds.min} to {c.targetSeconds.max} seconds</dd>
-              <dt>Without you</dt><dd>Ideas are approved after {c.autonomy.autoApproveIdeasAfterHours} hours. {c.autonomy.reviewFinishedVideo ? "Finished videos wait for your review." : "Finished videos post without review."} {c.autonomy.autoReplySimpleComments ? "Simple comments are answered." : "No automatic replies."}</dd>
-              {c.hashtags.length > 0 && <><dt>Hashtags</dt><dd>{c.hashtags.map((h) => `#${h}`).join(" ")}</dd></>}</dl></section>
-        </aside>
-      </div>
-    </>
+    <Page title={c.name} after={<><Muted>{c.niche}</Muted>{!c.active ? <Status tone="quiet" icon="dash">Closed</Status> : d.paused ? <Status tone="warn" icon="pause">Paused, posting included</Status> : state.paused ? <Status tone="quiet" icon="pause">Everything is paused</Status> : null}</>}
+      actions={<><Button label="Ask for 3 ideas" onClick={() => void act("POST", `/channels/${id}/suggest`, { count: 3 }, "Asked for 3 ideas. They appear in a few minutes")} /><Button label="Add idea" aria-label={`Add idea for ${c.name}`} onClick={() => openIdea({ channelId: id })} />{c.active && <ChannelPause id={id} name={c.name} paused={d.paused} />}</>}
+      end={<LayoutPanel width="calc(var(--spacing-12) * 8.5)" padding={5} hasDivider label="Coming up, accounts and settings"><VStack gap={6}>
+        <Block title="Coming up">{d.upcoming.length ? <VStack gap={1}><List density="compact" edge="flush">{d.upcoming.map((e) => <ListItem key={e.at} startContent={<Text hasTabularNumbers style={{ width: "calc(var(--spacing-12) * 2.6)" }}>{cap(when(e.at))}</Text>} label={<Text>{e.title}</Text>} />)}</List><ZoneNote /></VStack> : <Empty>Nothing in the next 7 days.</Empty>}<Link href="#/schedule">Open the schedule</Link></Block>
+        <Block title="Accounts and earning"><VStack gap={5}>{d.accounts.map((a) => <AccountPanel key={a.platform} a={a} apps={d.apps} />)}</VStack></Block>
+        <Settings d={d} />
+      </VStack></LayoutPanel>}>
+      <VStack gap={8}>
+        <HStack gap={6}>
+          <Stat label="Views, last 28 days" value={s.views28 === null ? null : num(s.views28)} why="No numbers yet" note={delta === null ? "No earlier period to compare" : `${delta >= 0 ? "Up" : "Down"} ${Math.abs(Math.round(delta * 100))}% on the 28 days before`} />
+          <Stat label="Typical video" value={s.median === null ? null : num(s.median)} why="No video is 3 days old yet" note={s.medianOf ? `Median views of ${s.medianOf} videos over 3 days old` : "Needs videos over 3 days old"} />
+          <Stat label="Watched on average" value={s.retention === null ? null : pct(s.retention)} note={s.retentionOf ? `From ${s.retentionOf} posts that report it` : "Not reported yet"} />
+          <Stat label="Ideas waiting" value={d.ideas} note={d.making ? `${d.making} in production` : "None in production"} />
+        </HStack>
+        {d.daily ? <DailyViews days={d.daily.slice(-28)} /> : <Block title="Views"><Empty>No numbers yet. They are read from the platforms every 3 hours once something is posted.</Empty></Block>}
+        <Traits d={d} />
+        <Playbooks id={id} list={d.playbooks} />
+        <Block title="Latest videos">{d.videos.length ? <><VideoTable rows={d.videos} hideChannel /><Link href={`#/videos/all/${id}`}>All videos of this channel</Link></> : <Empty>None yet.</Empty>}</Block>
+      </VStack>
+    </Page>
+  );
+}
+
+function Settings({ d }: { d: ChannelPage }) {
+  const c = d.config;
+  return (
+    <Block title="Settings"><Hint>Read from <Code>{d.file}</Code>. Edit that file to change them.</Hint>
+      <MetadataList columns="single" label={{ position: "top" }}>
+        <MetadataListItem label="Brief">{c.brief}</MetadataListItem>
+        {c.guardrails.length > 0 && <MetadataListItem label="Never"><List listStyle="disc" density="compact" edge="flush">{c.guardrails.map((g) => <ListItem key={g} label={<Text>{g}</Text>} />)}</List></MetadataListItem>}
+        <MetadataListItem label="Style">{d.style ? `${d.style.name}: ${d.style.description}` : c.style}</MetadataListItem>
+        <MetadataListItem label="Voice">{c.voice.id}, speed {c.voice.speed}</MetadataListItem>
+        <MetadataListItem label="Formats"><List density="compact" edge="flush">{c.formats.map((f) => <ListItem key={f.id} label={words(f.id)} description={<Text type="supporting">{f.description}</Text>} />)}</List></MetadataListItem>
+        <MetadataListItem label="Posts at">{c.schedule.slots.join(", ")} ({c.schedule.timezone}), {c.schedule.days.length === 7 ? "every day" : c.schedule.days.map((n) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][n]).join(", ")}</MetadataListItem>
+        <MetadataListItem label="Length">{c.targetSeconds.min} to {c.targetSeconds.max} seconds</MetadataListItem>
+        <MetadataListItem label="Without you">Ideas are approved after {c.autonomy.autoApproveIdeasAfterHours} hours. {c.autonomy.reviewFinishedVideo ? "Finished videos wait for your review." : "Finished videos post without review."} {c.autonomy.autoReplySimpleComments ? "Simple comments are answered." : "No automatic replies."}</MetadataListItem>
+        {c.hashtags.length > 0 && <MetadataListItem label="Hashtags">{c.hashtags.map((h) => `#${h}`).join(" ")}</MetadataListItem>}
+      </MetadataList>
+    </Block>
   );
 }
 
 function Traits({ d }: { d: ChannelPage }) {
   const measured = d.traits.some((t) => t.rows.some((r) => r.videos));
   return (
-    <section><h2>What works</h2>
-      <p className="hint">Each bar compares videos that used a choice with a normal video of this channel, the line in the middle. Right is better. With few videos it can be luck. "Leaning" is the share the playbook now gives each choice; a quarter of picks ignore it to keep testing.</p>
-      {!measured && <p className="empty">No video is 3 days old yet, so nothing can be compared.</p>}
-      {d.traits.length > 0 && <table className="data traits"><thead><tr><th>Choice</th><th className="r">Videos</th><th>Against a normal video</th><th className="r">Median views</th><th className="r">Leaning</th></tr></thead>
-        {d.traits.map((t) => <tbody key={t.trait}><tr className="grouprow"><th colSpan={5} scope="rowgroup">{TRAIT[t.trait]}</th></tr>{t.rows.map((r) => <tr key={r.value}><td title={r.note ?? undefined}>{words(r.value)}</td><td className="r">{r.videos}</td><td><ScoreBar row={r} /></td><td className="r">{r.median === null ? <Unknown why="No video yet" /> : num(r.median)}</td><td className="r">{r.share === null ? <Unknown why="Not steered by the playbook" /> : pct(r.share)}</td></tr>)}</tbody>)}
-      </table>}
-    </section>
+    <Block title="What works">
+      <Hint>Each bar compares videos that used a choice with a normal video of this channel, the line in the middle. Right is better. With few videos it can be luck. "Leaning" is the share the playbook now gives each choice; a quarter of picks ignore it to keep testing.</Hint>
+      {!measured && <Empty>No video is 3 days old yet, so nothing can be compared.</Empty>}
+      {d.traits.length > 0 && <Table density="compact">
+        <TableHeader><TableRow><TableHeaderCell>Choice</TableHeaderCell><TableHeaderCell style={{ textAlign: "end" }}>Videos</TableHeaderCell><TableHeaderCell style={{ width: "36%" }}>Against a normal video</TableHeaderCell><TableHeaderCell style={{ textAlign: "end" }}>Median views</TableHeaderCell><TableHeaderCell style={{ textAlign: "end" }}>Leaning</TableHeaderCell></TableRow></TableHeader>
+        {d.traits.map((t) => <TableBody key={t.trait}><TableRow><TableCell colSpan={5} scope="rowgroup"><Text weight="semibold">{TRAIT[t.trait]}</Text></TableCell></TableRow>{t.rows.map((r) => <TableRow key={r.value}><TableCell><Titled title={r.note ?? undefined}>{words(r.value)}</Titled></TableCell><Num>{r.videos}</Num><TableCell><ScoreBar row={r} /></TableCell><Num>{r.median === null ? <Unknown why="No video yet" /> : num(r.median)}</Num><Num>{r.share === null ? <Unknown why="Not steered by the playbook" /> : pct(r.share)}</Num></TableRow>)}</TableBody>)}
+      </Table>}
+    </Block>
   );
 }
+const Num = ({ children }: { children: React.ReactNode }) => <TableCell style={{ textAlign: "end" }}><Text hasTabularNumbers>{children}</Text></TableCell>;
 
 const RULE = /^- \[R\d+\] \((tentative|supported)\) (.*?) — evidence: (.*)$/;
 const lines = (p?: Playbook) => (p?.rules ?? "").split("\n").map((l) => l.trim()).filter((l) => /^[-*] /.test(l));
-function Rule({ line }: { line: string }) {
-  const m = RULE.exec(line);
-  return m ? <span>{m[2]} <small className="muted">{m[1] === "supported" ? "Supported" : "Still a hunch"}: {m[3]}</small></span> : <span>{line.replace(/^[-*] /, "")}</span>;
-}
+/** A rule as it reads in a list: what to do, and why. */
+const rule = (line: string) => { const m = RULE.exec(line); return m ? { label: <Text>{m[2]}</Text>, description: `${m[1] === "supported" ? "Supported" : "Still a hunch"}: ${m[3]}` } : { label: <Text>{line.replace(/^[-*] /, "")}</Text> }; };
 /** Leanings that moved by at least 3 points of share. */
 function shifts(now: Playbook, before?: Playbook) {
   if (!before) return [];
@@ -78,25 +97,26 @@ function shifts(now: Playbook, before?: Playbook) {
 
 function Playbooks({ id, list }: { id: string; list: Playbook[] }) {
   const [open, setOpen] = useState<number | null>(null), [back, setBack] = useState<Playbook | null>(null), latest = list[0];
+  if (!latest) return <Block title="Playbook"><Empty>Not written yet. It appears when the system first runs.</Empty></Block>;
   return (
-    <section><h2>Playbook</h2>
-      {!latest ? <p className="empty">Not written yet. It appears when the system first runs.</p> : <>
-        <p className="hint">The rules the writer follows now (version {latest.version}).</p>
-        <ul className="rules">{lines(latest).map((l) => <li key={l}><Rule line={l} /></li>)}{!lines(latest).length && <li className="pre">{latest.rules}</li>}</ul>
-        <h3>What changed and why</h3>
-        <ol className="history">{list.map((p, i) => {
-          const prev = list[i + 1], added = lines(p).filter((l) => prev && !lines(prev).includes(l)), removed = lines(prev).filter((l) => !lines(p).includes(l)), moved = shifts(p, prev);
-          return (
-            <li key={p.version}><div className="line"><b>Version {p.version}</b><span className="muted">{cap(when(p.createdAt))}</span>{i === 0 ? <Status tone="good" icon="ok">In use</Status> : <button className="small" onClick={() => setBack(p)}>Go back to this</button>}
-              {added.length + removed.length + moved.length > 0 && <button className="link" aria-expanded={open === p.version} onClick={() => setOpen(open === p.version ? null : p.version)}>{open === p.version ? "Hide details" : "Details"}</button>}</div>
-              <p>{p.changeSummary}</p><p className="muted">Why: {p.evidence}</p>
-              {open === p.version && <div className="diff">
-                {added.map((l) => <p key={l}><Icon name="plus" /><Rule line={l} /></p>)}{removed.map((l) => <p key={l} className="gone"><Icon name="dash" /><Rule line={l} /></p>)}
-                {moved.length > 0 && <table className="data"><tbody>{moved.slice(0, 10).map((m) => <tr key={m.t + m.v}><td>{TRAIT[m.t] ?? m.t}: {words(m.v)}</td><td className="r">{pct(m.a)} to <b>{pct(m.b)}</b></td></tr>)}</tbody></table>}</div>}
-            </li>);
-        })}</ol></>}
-      {back && <Dialog title={`Go back to version ${back.version}?`} onClose={() => setBack(null)}><p>New ideas and scripts follow the rules and leanings of version {back.version} again. It is added as a new version, so nothing is lost. Videos already written stay as they are.</p>
-        <div className="actions"><button onClick={() => setBack(null)}>Cancel</button><button className="primary" autoFocus onClick={() => { setBack(null); void act("POST", `/channels/${id}/rollback`, { version: back.version }, `Back to the rules of version ${back.version}`); }}>Go back</button></div></Dialog>}
-    </section>
+    <Block title="Playbook">
+      <Hint>The rules the writer follows now (version {latest.version}).</Hint>
+      {lines(latest).length ? <List hasDividers density="compact" edge="flush">{lines(latest).map((l) => <ListItem key={l} {...rule(l)} />)}</List> : <Text style={{ whiteSpace: "pre-wrap" }}>{latest.rules}</Text>}
+      <Heading level={3}>What changed and why</Heading>
+      <List hasDividers edge="flush">{list.map((p, i) => {
+        const prev = list[i + 1], added = lines(p).filter((l) => prev && !lines(prev).includes(l)), removed = lines(prev).filter((l) => !lines(p).includes(l)), moved = shifts(p, prev);
+        return (
+          <ListItem key={p.version} align="start" label={<HStack gap={3} vAlign="center"><Text weight="semibold">Version {p.version}</Text><Muted>{cap(when(p.createdAt))}</Muted>{i === 0 && <Status tone="good" icon="ok">In use</Status>}</HStack>}
+            endContent={<HStack gap={1}>{added.length + removed.length + moved.length > 0 && <Button size="sm" variant="ghost" label={open === p.version ? "Hide details" : "Details"} aria-expanded={open === p.version} onClick={() => setOpen(open === p.version ? null : p.version)} />}{i > 0 && <Button size="sm" label="Go back to this" onClick={() => setBack(p)} />}</HStack>}
+            description={<VStack gap={1}><Text color="primary">{p.changeSummary}</Text><Text type="supporting">Why: {p.evidence}</Text>
+              {open === p.version && <List density="compact" edge="flush">
+                {added.map((l) => <ListItem key={l} startContent={<Icon name="plus" label="Added" />} {...rule(l)} />)}{removed.map((l) => <ListItem key={l} startContent={<Icon name="dash" label="Removed" />} label={<Text color="secondary" hasStrikethrough>{RULE.exec(l)?.[2] ?? l.replace(/^[-*] /, "")}</Text>} />)}
+                {moved.slice(0, 10).map((m) => <ListItem key={m.t + m.v} label={`${TRAIT[m.t] ?? m.t}: ${words(m.v)}`} endContent={<Text hasTabularNumbers>{pct(m.a)} to <Text weight="semibold">{pct(m.b)}</Text></Text>} />)}
+              </List>}</VStack>} />
+        );
+      })}</List>
+      {back && <Dialog title={`Go back to version ${back.version}?`} onClose={() => setBack(null)} footer={<><Button label="Cancel" onClick={() => setBack(null)} /><Button label="Go back" variant="primary" onClick={() => { setBack(null); void act("POST", `/channels/${id}/rollback`, { version: back.version }, `Back to the rules of version ${back.version}`); }} /></>}>
+        <Text>New ideas and scripts follow the rules and leanings of version {back.version} again. It is added as a new version, so nothing is lost. Videos already written stay as they are.</Text></Dialog>}
+    </Block>
   );
 }

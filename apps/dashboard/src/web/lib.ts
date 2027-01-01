@@ -37,17 +37,12 @@ export function useData<T>(path: string | null, ms = 15_000) {
 }
 
 // ------------------------------------------------------------- toasts
-export interface Toast { id: number; text: string; bad?: boolean; undo?: () => void }
-let toasts: Toast[] = [], nextToast = 1;
-const toastListeners = new Set<(t: Toast[]) => void>();
-const emit = () => toastListeners.forEach((f) => f(toasts));
-export function toast(text: string, o: { bad?: boolean; undo?: () => void } = {}) {
-  const t = { id: nextToast++, text, ...o };
-  toasts = [...toasts.slice(-2), t]; emit();
-  setTimeout(() => dismiss(t.id), o.bad ? 9000 : o.undo ? 8000 : 4000);
-}
-export const dismiss = (id: number) => { toasts = toasts.filter((t) => t.id !== id); emit(); };
-export function useToasts() { const [t, set] = useState(toasts); useEffect(() => { toastListeners.add(set); return () => void toastListeners.delete(set); }, []); return t; }
+export interface ToastOptions { bad?: boolean; undo?: () => void }
+type Show = (text: string, o: ToastOptions) => void;
+let show: Show = () => {};
+/** The page hands over Astryx's toast function, so that code outside components can report too. */
+export const bindToast = (f: Show) => { show = f; };
+export const toast = (text: string, o: ToastOptions = {}) => show(text, o);
 
 /** Runs a change, reports failure, refreshes the screen. Returns undefined when it failed. */
 export async function act<T = unknown>(method: string, path: string, body?: unknown, done?: string): Promise<T | undefined> {
@@ -63,7 +58,7 @@ export async function copy(text: string, what: string) {
 export function useRoute() {
   const read = () => location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   const [r, set] = useState(read);
-  useEffect(() => { const f = () => { set(read()); window.scrollTo(0, 0); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
+  useEffect(() => { const f = () => { set(read()); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   return r;
 }
 
@@ -80,6 +75,8 @@ export function dayName(iso: string | number) {
   return n > 1 && n < 7 ? d.toLocaleDateString("en-GB", { weekday: "short" }) : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 export const when = (iso: string | number) => `${dayName(iso)} ${clock(iso)}`;
+/** The name of this computer's time zone. Every time on screen is in it. */
+export const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function until(iso: string, from = Date.now()) {
   const m = Math.round((Date.parse(iso) - from) / 60_000);

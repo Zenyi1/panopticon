@@ -1,6 +1,9 @@
 import type { MiddlewareHandler } from "hono";
 
 const SAFE = new Set(["GET", "HEAD"]);
+/** The one fixed style block Astryx adds while running (the slide of its menus). After an Astryx upgrade the browser console names the new hash. */
+const ASTRYX_SLIDE_RULES = "'sha256-MnwGIBrRXVQHgpLhAt8k0XQB8sY3iNsE7GsoIbc1iaw='";
+
 /**
  * The server only listens on this computer, but any website open in the browser can still send requests to it.
  * - Host must be ours: stops DNS rebinding.
@@ -25,7 +28,7 @@ export function guard(port: () => number): MiddlewareHandler {
     c.header("Referrer-Policy", "no-referrer");
     c.header("Cross-Origin-Resource-Policy", "same-origin");
     c.header("Cross-Origin-Opener-Policy", "same-origin");
-    c.header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    c.header("Content-Security-Policy", `default-src 'self'; style-src 'self' ${ASTRYX_SLIDE_RULES}; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`);
     if (c.req.path.startsWith("/api/") && !c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
   };
 }

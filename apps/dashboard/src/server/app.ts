@@ -316,7 +316,7 @@ export function createApp(data: Data, port: () => number, dist = DIST) {
   // ------------------------------------------------------------- the page
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
   app.get("/assets/*", (c) => {
-    const path = inside(join(dist, "assets"), join(dist, c.req.path), [".js", ".css", ".svg"]);
+    const path = inside(join(dist, "assets"), join(dist, c.req.path), [".js", ".css", ".svg", ".woff2"]);
     return path ? sendFile(c.req.raw, path, { "Cache-Control": "public, max-age=31536000, immutable" }) : c.notFound();
   });
   app.get("*", (c) => existsSync(join(dist, "index.html"))

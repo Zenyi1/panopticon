@@ -9,6 +9,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch",
+    "theme": "astryx theme build src/web/theme/panopticon.ts",
     "start": "node --import tsx src/server/cli.ts",
     "seed": "node --import tsx src/dev/seed.ts"
   },

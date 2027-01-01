@@ -50,7 +50,7 @@ export class Data {
       })),
       counts: {
         ideas: this.count("SELECT count(*) n FROM ideas WHERE status = 'proposed'"),
-        yours: this.count("SELECT (SELECT count(*) FROM comments WHERE status='queued') + (SELECT count(*) FROM proposals WHERE status='open') + (SELECT count(*) FROM posts WHERE status IN ('manual_needed','failed')) + (SELECT count(*) FROM videos WHERE status IN ('review','failed')) n"),
+        yours: this.count("SELECT (SELECT count(*) FROM comments WHERE status='queued') + (SELECT count(*) FROM proposals WHERE status='open') + (SELECT count(*) FROM posts WHERE status='failed') + (SELECT count(DISTINCT videoId) FROM posts WHERE status='manual_needed') + (SELECT count(*) FROM videos WHERE status IN ('review','failed')) n"),
       },
     };
   }

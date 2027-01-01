@@ -1,8 +1,17 @@
 import { useMemo, useState } from "react";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
+import { ClickableCard } from "@astryxdesign/core/ClickableCard";
+import { Icon as AstryxIcon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { HStack, StackItem, VStack } from "@astryxdesign/core/Layout";
+import { Link } from "@astryxdesign/core/Link";
+import { Table, pixel, type TableColumn } from "@astryxdesign/core/Table";
+import { Text } from "@astryxdesign/core/Text";
 import type { Entry, Schedule as ScheduleData, State } from "../../server/data.ts";
 import type { IdeaDraft } from "../idea.tsx";
 import { act, clock, many, useData, when } from "../lib.ts";
-import { Dialog, Icon, Loading, Platforms, Status } from "../ui.tsx";
+import { Dialog, Empty, Hint, Icon, Loading, Muted, Page, Platforms, Search, Status, ZoneNote } from "../ui.tsx";
 
 type Row = ScheduleData["rows"][number];
 const KIND = {
@@ -18,6 +27,7 @@ const kindOf = (e: Entry) => {
 
 /** Monday 00:00 of the week `offset` weeks from now, in this computer's time. */
 function monday(offset: number) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + offset * 7); return d; }
+const long = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
 
 export function Schedule({ state, openIdea }: { state: State; openIdea: (d: IdeaDraft) => void }) {
   const [week, setWeek] = useState(0), [q, setQ] = useState(""), [open, setOpen] = useState<{ row: Row; entry: Entry } | null>(null);
@@ -25,40 +35,40 @@ export function Schedule({ state, openIdea }: { state: State; openIdea: (d: Idea
   const { data, error, stale } = useData<ScheduleData>(`/schedule?from=${days[0]!.toISOString()}&to=${days[7]!.toISOString()}`);
   const rows = (data?.rows ?? []).filter((r) => r.active && r.name.toLowerCase().includes(q.trim().toLowerCase()));
   const today = new Date().setHours(0, 0, 0, 0), free = rows.reduce((n, r) => n + r.entries.filter((e) => e.kind === "open").length, 0);
+  const columns: TableColumn<Row>[] = [
+    { key: "name", header: "Channel", width: pixel(170), renderCell: (r) => <VStack gap={1}><Link href={`#/channels/${r.id}`} weight="semibold">{r.name}</Link>{r.paused && !state.paused && <Status tone="quiet" icon="pause">Paused</Status>}{r.review && <Hint>You review each video</Hint>}</VStack> },
+    ...days.slice(0, 7).map((d, i): TableColumn<Row> => ({
+      key: `d${i}`, header: <Text type="label" color={+d === today ? "accent" : undefined} aria-current={+d === today ? "date" : undefined}>{d.toLocaleDateString("en-GB", { weekday: "short" })} {d.getDate()}{+d === today ? ", today" : ""}</Text>,
+      renderCell: (r) => <VStack gap={1}>{r.entries.filter((e) => Date.parse(e.at) >= +d && Date.parse(e.at) < +days[i + 1]!).map((e) => <Slot key={e.at + (e.videoId ?? e.ideaId ?? "")} e={e} name={r.name}
+        onClick={() => (e.kind === "open" ? openIdea({ channelId: r.id, plannedFor: e.at, loose: data?.loose }) : setOpen({ row: r, entry: e }))} />)}</VStack>,
+    })),
+  ];
   return (
-    <>
-      <div className="pagehead">
-        <h1>Schedule</h1>
-        <div className="seg"><button onClick={() => setWeek(week - 1)} aria-label="Week before">‹</button><button onClick={() => setWeek(0)} disabled={week === 0}>This week</button><button onClick={() => setWeek(week + 1)} disabled={week >= 7} aria-label="Week after">›</button></div>
-        <b>{days[0]!.toLocaleDateString("en-GB", { day: "numeric", month: "long" })} to {days[6]!.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}</b>
-        {state.channels.length > 8 && <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a channel" aria-label="Find a channel" />}
-        <span className="muted push">{data && `${many(free, "open slot")}, ${many(data.loose.length, "idea")} not pinned. Times are this computer's.`}</span>
-      </div>
-      {state.paused && <p className="notice"><Icon name="pause" />Paused: nothing here is made or posted until you resume.</p>}
-      <p className="legendline"><Status tone="auto" icon="clock">Goes ahead by itself</Status><Status tone="you" icon="eye">Needs you</Status><Status tone="quiet" icon="pin">Fixed to its slot</Status><span className="muted">Anything not fixed is where the queue lands today, and can shift.</span></p>
-      {!data ? <Loading error={error} /> : (
-        <div className={stale ? "stale" : ""}><table className="cal">
-          <thead><tr><th>Channel</th>{days.slice(0, 7).map((d) => <th key={+d} className={+d === today ? "today-col" : ""} scope="col">{d.toLocaleDateString("en-GB", { weekday: "short" })} <b>{d.getDate()}</b></th>)}</tr></thead>
-          <tbody>{rows.map((r) => (
-            <tr key={r.id}>
-              <th scope="row"><a href={`#/channels/${r.id}`}>{r.name}</a>{r.paused && !state.paused && <Status tone="quiet" icon="pause">Paused</Status>}{r.review && <small className="muted">You review each video</small>}</th>
-              {days.slice(0, 7).map((d, i) => (
-                <td key={+d} className={+d === today ? "today-col" : ""}>{r.entries.filter((e) => Date.parse(e.at) >= +d && Date.parse(e.at) < +days[i + 1]!).map((e) => <Slot key={e.at + (e.videoId ?? e.ideaId ?? "")} e={e} name={r.name}
-                  onClick={() => (e.kind === "open" ? openIdea({ channelId: r.id, plannedFor: e.at, loose: data.loose }) : setOpen({ row: r, entry: e }))} />)}</td>
-              ))}
-            </tr>))}
-          </tbody>
-        </table>{!rows.length && <p className="empty">{q ? "No channel matches." : "No active channels."}</p>}</div>
-      )}
+    <Page title="Schedule" after={<>
+      <HStack gap={1} vAlign="center"><IconButton label="Week before" variant="ghost" icon={<AstryxIcon icon="chevronLeft" />} onClick={() => setWeek(week - 1)} /><Button label="This week" onClick={() => setWeek(0)} isDisabled={week === 0} /><IconButton label="Week after" variant="ghost" icon={<AstryxIcon icon="chevronRight" />} onClick={() => setWeek(week + 1)} isDisabled={week >= 7} /></HStack>
+      <Text weight="semibold">{long(days[0]!)} to {long(days[6]!)}</Text></>}
+      actions={<>{data && <Muted>{many(free, "open slot")}, {many(data.loose.length, "idea")} not pinned</Muted>}{state.channels.length > 8 && <Search label="Find a channel" value={q} onChange={setQ} />}</>}>
+      <VStack gap={4}>
+        {state.paused && <Banner status="info" icon={<Icon name="pause" />} title="Paused: nothing here is made or posted until you resume." />}
+        <HStack gap={5} vAlign="center" wrap="wrap"><Status tone="auto" icon="clock">Goes ahead by itself</Status><Status tone="you" icon="eye">Needs you</Status><Status tone="quiet" icon="pin">Fixed to its slot</Status>
+          <StackItem size="fill"><Text type="supporting">Anything not fixed is where the queue lands today, and can shift. <ZoneNote /></Text></StackItem></HStack>
+        {!data ? <Loading error={error} /> : <Table className={`sticky ${stale ? "stale" : ""}`} data={rows} idKey="id" columns={columns} dividers="grid" density="compact" verticalAlign="top" emptyState={<Empty>{q ? "No channel matches." : "No active channels."}</Empty>} />}
+      </VStack>
       {open && <EntryDialog {...open} onClose={() => setOpen(null)} />}
-    </>
+    </Page>
   );
 }
 
 function Slot({ e, name, onClick }: { e: Entry; name: string; onClick: () => void }) {
   const k = kindOf(e);
-  if (e.kind === "open") return <button className="slot open" onClick={onClick} aria-label={`Open slot for ${name}, ${when(e.at)}. Add an idea`}><b>{clock(e.at)}</b><span><Icon name="plus" />Add idea</span></button>;
-  return <button className={`slot ${k.tone} ${e.kind}`} onClick={onClick}><span className="top"><b>{clock(e.at)}</b><span className="kind"><Icon name={k.icon} />{k.text}</span>{e.fixed && e.kind !== "posted" && <span className="pinmark" title="Fixed to this slot"><Icon name="pin" /></span>}</span><span className="t">{e.title}</span></button>;
+  if (e.kind === "open") return <Button variant="ghost" size="sm" width="100%" label={`Open slot for ${name}, ${when(e.at)}. Add an idea`} icon={<Icon name="plus" color="secondary" />} onClick={onClick}><Muted>{clock(e.at)} open</Muted></Button>;
+  return (
+    <ClickableCard padding={2} variant="muted" className={`entry ${k.tone} ${e.kind}`} label={`${clock(e.at)}, ${k.text}: ${e.title}`} onClick={onClick}>
+      <HStack gap={1} vAlign="center"><Text weight="semibold" hasTabularNumbers>{clock(e.at)}</Text><StackItem size="fill" />{e.fixed && e.kind !== "posted" && <Icon name="pin" size="xsm" color="secondary" aria-label="Fixed to this slot" />}</HStack>
+      <Status tone={k.tone} icon={k.icon}>{k.text}</Status>
+      <Text type="supporting" color="primary" display="block" maxLines={2}>{e.title}</Text>
+    </ClickableCard>
+  );
 }
 
 function EntryDialog({ row, entry: e, onClose }: { row: Row; entry: Entry; onClose: () => void }) {
@@ -70,17 +80,18 @@ function EntryDialog({ row, entry: e, onClose }: { row: Row; entry: Entry; onClo
     proposed: "If you do not answer, it is approved when its time is up and made for this slot.", open: "",
   }[e.kind];
   return (
-    <Dialog title={e.title ?? "Slot"} onClose={onClose}>
-      <p><Status tone={k.tone} icon={k.icon}>{k.text}</Status> {row.name}, {when(e.at)}{e.fixed ? "" : " (expected)"}</p>
-      <p>{row.paused && e.kind !== "posted" ? "Paused: nothing happens until you resume." : outcome}</p>
-      <p><Platforms list={e.platforms} /></p>
-      <div className="actions">
-        {idea && <><button onClick={() => void done(act("POST", "/ideas/decide", { ids: [idea], decision: "reject" }, "Rejected"))}>Reject</button>
-          {e.fixed ? <button onClick={() => void done(act("PATCH", `/ideas/${idea}`, { plannedFor: null }, "Unpinned. It takes the next free slot"))}>Unpin</button>
-            : <button onClick={() => void done(act("PATCH", `/ideas/${idea}`, { plannedFor: e.at }, `Pinned to ${when(e.at)}`))}>Pin to this slot</button>}
-          {e.kind === "proposed" && <button className="primary" onClick={() => void done(act("POST", "/ideas/decide", { ids: [idea], decision: "approve" }, "Approved"))}>Approve</button>}</>}
-        {e.videoId && <a className="button primary" href={`#/videos/${e.videoId}`}>Open video</a>}
-      </div>
+    <Dialog title={e.title ?? "Slot"} onClose={onClose} footer={<>
+      {idea && <><Button label="Reject" onClick={() => void done(act("POST", "/ideas/decide", { ids: [idea], decision: "reject" }, "Rejected"))} />
+        {e.fixed ? <Button label="Unpin" onClick={() => void done(act("PATCH", `/ideas/${idea}`, { plannedFor: null }, "Unpinned. It takes the next free slot"))} />
+          : <Button label="Pin to this slot" onClick={() => void done(act("PATCH", `/ideas/${idea}`, { plannedFor: e.at }, `Pinned to ${when(e.at)}`))} />}
+        {e.kind === "proposed" && <Button label="Approve" variant="primary" onClick={() => void done(act("POST", "/ideas/decide", { ids: [idea], decision: "approve" }, "Approved"))} />}</>}
+      {e.videoId && <Button label="Open video" variant="primary" href={`#/videos/${e.videoId}`} />}
+    </>}>
+      <VStack gap={3}>
+        <HStack gap={3} vAlign="center"><Status tone={k.tone} icon={k.icon}>{k.text}</Status><Text>{row.name}, {when(e.at)}{e.fixed ? "" : " (expected)"}</Text></HStack>
+        <Text>{row.paused && e.kind !== "posted" ? "Paused: nothing happens until you resume." : outcome}</Text>
+        <Platforms list={e.platforms} />
+      </VStack>
     </Dialog>
   );
 }

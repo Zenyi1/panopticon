@@ -135,6 +135,12 @@ test("hand-off, marking as posted, and retry with confirmation", async () => {
   assert.deepEqual(calls, ["posted post_1 https://youtu.be/abcdefghijk", "retry post_1"]);
 });
 
+test("one video to post by hand on three platforms counts as one thing to do", async () => {
+  video(); post({ status: "manual_needed" }); post({ id: "post_2", platform: "tiktok", status: "manual_needed" }); post({ id: "post_3", platform: "instagram", status: "manual_needed" });
+  const s = await (await get("/api/state")).json() as any;
+  assert.equal(s.counts.yours, 1);
+});
+
 test("stopping a video only cancels posts that have not started", async () => {
   video(); post(); post({ id: "post_2", platform: "tiktok", status: "publishing" }); post({ id: "post_3", platform: "instagram", status: "manual_needed" });
   assert.equal((await send("POST", "/api/videos/vid_1/cancel")).status, 200);
