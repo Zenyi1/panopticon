@@ -3,7 +3,7 @@ import { W, H, X, Y } from "./canvas.ts";
 import type { At } from "./cues.ts";
 import { clamp, ease, lerp, noise, ramp, type EaseName } from "./math.ts";
 import { SEATS } from "./props.ts";
-import { POSES, type PoseName } from "./rig.ts";
+import { POSES, type PoseName, STRIDES } from "./rig.ts";
 import { at, easeOf, FRAMES, list, named, num, one, optNum, optOne, reqNum, text, optText } from "./schema.ts";
 
 export const FEELS = ["blank", "happy", "sad", "angry", "scared", "smug", "shocked", "tired", "suspicious", "dead"] as const;
@@ -103,6 +103,13 @@ export const actAt = (it: Item, t: number, cue: (a: At) => number, seed: number)
     }
   }
   st.size = st.scale / pop; return st;
+};
+/** When the feet of someone walking touch the ground. `phase` is what the style adds to the clock of this figure, `fps` how often it is redrawn. */
+export const footfalls = (it: Item & { actions: Action[] }, cue: (a: At) => number, dur: number, phase: number, fps: number): { t: number; gait: string }[] => {
+  const out: { t: number; gait: string }[] = [];
+  for (const { t, a } of actionTimes([it], cue)) { if (a.do !== "move" || a.gait === "glide" || t > dur) continue; const gait = actAt(it, t + Math.min(0.2, a.dur * 0.5), cue, 1).pose as string, hz = STRIDES[gait]; if (!hz) continue;
+    for (let n = Math.ceil((Math.max(t, 0) + 0.06 + phase) * hz * 2 - 0.5); ; n++) { const at = (n + 0.5) / (2 * hz) - phase; if (at > Math.min(dur, t + a.dur)) break; out.push({ t: Math.ceil(at * fps - 1e-6) / fps, gait }); } }
+  return out;
 };
 /** When actions deserve a sound: [seconds, action]. */
 export const actionTimes = (items: { actions: Action[] }[], cue: (a: At) => number) => items.flatMap((i) => i.actions.map((a) => ({ t: cue(a.at), a: a as any })));

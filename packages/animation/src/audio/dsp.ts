@@ -1,4 +1,4 @@
-import { clamp, noise, rng, TAU } from "../engine/math.ts";
+import { clamp, TAU } from "../engine/math.ts";
 
 export const SR = 48000;
 export type Buf = Float32Array;
@@ -31,32 +31,24 @@ export const add = (out: Buf, x: Buf, at: number, gain = 1) => { const o = Math.
 export const addPan = (L: Buf, R: Buf, x: Buf, at: number, gain = 1, pan = 0) => { add(L, x, at, gain * Math.cos(((pan + 1) * Math.PI) / 4) * 1.414); add(R, x, at, gain * Math.sin(((pan + 1) * Math.PI) / 4) * 1.414); };
 export const normalize = (x: Buf, peak = 0.9): Buf => { let m = 0; for (const v of x) m = Math.max(m, Math.abs(v)); if (m > 0) for (let i = 0; i < x.length; i++) x[i]! *= peak / m; return x; };
 
-/** Four-line feedback delay network: small, dark, cheap. */
-export const reverb = (L: Buf, R: Buf, wet: number, decay = 0.78, damp = 0.45) => {
-  const lens = [1687, 2053, 2399, 2887], d = lens.map((n) => new Float32Array(n)), k = [0, 0, 0, 0], lp = [0, 0, 0, 0];
-  for (let i = 0; i < L.length; i++) {
-    const a = d[0]![k[0]!]!, b = d[1]![k[1]!]!, c = d[2]![k[2]!]!, e = d[3]![k[3]!]!, s = (a + b + c + e) * 0.5, il = L[i]!, ir = R[i]!;
-    const v = [a, b, c, e];
-    for (let j = 0; j < 4; j++) { const f = (s - v[j]!) * decay; lp[j] = f + (lp[j]! - f) * damp; d[j]![k[j]!] = lp[j]! + (j & 1 ? ir : il); k[j] = (k[j]! + 1) % lens[j]!; }
-    L[i] = il + (a + c) * wet; R[i] = ir + (b + e) * wet;
+/** A hall: short all-passes blur the onsets, eight damped lines carry the tail. Returns only the room. */
+export const hall = (inL: Buf, inR: Buf, decay = 2, dark = 0.4): [Buf, Buf] => {
+  const n = inL.length, L = new Float32Array(n), R = new Float32Array(n), ap = [229, 347, 557, 811].map((k) => ({ b: new Float32Array(k), i: 0 })), ap2 = [263, 379, 601, 877].map((k) => ({ b: new Float32Array(k), i: 0 }));
+  const lens = [1559, 1867, 2203, 2539, 2903, 3251, 3659, 4099], d = lens.map((k) => new Float32Array(k)), at = new Int32Array(8), lp = new Float32Array(8), g = lens.map((k) => 10 ** ((-3 * k) / SR / decay)), y = new Float32Array(8), pre = Math.round(0.014 * SR);
+  const blur = (x: number, chain: typeof ap) => { for (const a of chain) { const z = a.b[a.i]!, v = x - 0.62 * z; a.b[a.i] = v; x = z + 0.62 * v; a.i = a.i + 1 === a.b.length ? 0 : a.i + 1; } return x; };
+  for (let i = 0; i < n; i++) {
+    const a = blur(i >= pre ? inL[i - pre]! : 0, ap), b = blur(i >= pre ? inR[i - pre]! : 0, ap2); let sum = 0;
+    for (let j = 0; j < 8; j++) { y[j] = d[j]![at[j]!]!; sum += y[j]!; } sum *= 0.25;
+    for (let j = 0; j < 8; j++) { const v = (y[j]! - sum) * g[j]!; lp[j] = v + (lp[j]! - v) * dark; d[j]![at[j]!] = lp[j]! + (j & 1 ? b : a) * 0.35; at[j] = at[j]! + 1 === lens[j] ? 0 : at[j]! + 1; }
+    L[i] = (y[0]! - y[2]! + y[4]! - y[6]!) * 0.6; R[i] = (y[1]! - y[3]! + y[5]! - y[7]!) * 0.6;
   }
+  return [L, R];
 };
 
 // ---- instruments: short mono notes, mixed in by the caller
-export const pluck = (f: number, sec: number, bright = 0.5, seed = 1): Buf => {
-  const n = Math.max(2, Math.round(SR / f)), ring = new Float32Array(n), w = white(seed * 7919 + n);
-  let lp = 0; for (let i = 0; i < n; i++) { lp += (w() - lp) * (0.15 + bright * 0.8); ring[i] = lp; }
-  let j = 0; const b = buf(sec);
-  for (let i = 0; i < b.length; i++) { const v = ring[j]!, m = ring[(j + 1) % n]!; ring[j] = (v * 0.5 + m * 0.5) * 0.996; j = (j + 1) % n; b[i] = v * clamp((b.length - i) / 900); }
-  return b;
-};
 export const mallet = (f: number, sec: number, hard = 0.4): Buf => gen(sec, (t) => (Math.sin(TAU * f * t) * hit(t, 0.003, sec * 0.28) + hard * Math.sin(TAU * f * 3.93 * t) * hit(t, 0.001, 0.05) + 0.12 * Math.sin(TAU * f * 9.2 * t) * hit(t, 0.001, 0.02)) * edge(t, sec, 0.001, 0.02));
-export const reed = (f: number, sec: number): Buf => gen(sec, (t) => { const p = TAU * f * t + Math.sin(TAU * 5.1 * t) * 0.06 * clamp(t * 4); return (Math.sin(p) + 0.42 * Math.sin(3 * p) + 0.2 * Math.sin(5 * p) + 0.08 * Math.sin(7 * p)) * 0.6 * edge(t, sec, 0.02, 0.05); });
-export const tuba = (f: number, sec: number): Buf => gen(sec, (t) => { const p = TAU * f * t, b = Math.exp(-t * 6) * 0.6 + 0.3; return (Math.sin(p) + b * Math.sin(2 * p) + b * 0.7 * Math.sin(3 * p) + b * 0.3 * Math.sin(4 * p)) * 0.55 * edge(t, sec, 0.018, 0.06); });
-export const pad = (f: number, sec: number, seed: number, dark = 0.6): Buf => { const h = [1, 2, 3, 4, 5].map((n) => ({ n, a: 1 / n ** (1 + dark), d: 1 + noise(n, seed) * 0.0025 })); return gen(sec, (t) => { let s = 0; for (const { n, a, d } of h) s += a * (Math.sin(TAU * f * n * t) + Math.sin(TAU * f * n * d * t + n)) * (0.75 + 0.25 * noise(t * 0.7 + n * 5, seed)); return s * 0.3 * edge(t, sec, Math.min(1.2, sec / 3), Math.min(1.6, sec / 2.5)); }); };
 export const thump = (f0: number, f1: number, d: number): Buf => { let ph = 0; return gen(d * 6, (t) => { ph += (TAU * (f1 + (f0 - f1) * Math.exp(-t * 26))) / SR; return Math.sin(ph) * hit(t, 0.002, d) * edge(t, d * 6, 0.001, 0.03); }); };
 export const noiseHit = (sec: number, a: number, d: number, seed: number): Buf => { const w = white(seed); return gen(sec, (t) => w() * hit(t, a, d) * edge(t, sec, 0.0005, 0.01)); };
-export const seeded = rng;
 
 // ---- loudness (ITU-R BS.1770, gated)
 export const lufs = (L: Buf, R: Buf): number => {

@@ -24,6 +24,7 @@ ${st.description}
 ## How shots work
 Each beat is one scene: { template, params }, lasting as long as its narration. \`stage\` can cut to other pictures inside a beat with \`shots\`. The frame is 1080x1920. Positions are percent of the frame: x 0 left..100 right, y 0 top..100 bottom. Captions occupy y 65..78 and are added for you, so keep faces, labels and key action in y 10..62 and x 6..88; feet may stand at y 60..64.
 \`At\` is when something happens: words quoted from that beat's narration ("the door opened", optionally "the door opened +0.4" seconds), or 0..1 of the shot. Prefer quoted words: action landing on the word is what makes it feel directed.
+Sound: whatever is drawn already makes its own noise, on time (steps, doors, stamps, things popping in). Use \`sounds\` only for what is heard but not seen, at most one or two in a beat. The music is written for the episode from each beat's \`music\` (or \`mood\` when there is none): it changes at the beat where its mood or energy changes, builds by itself, and stops dead just before the biggest moment.
 Notation: a..b=c is a number range with default c; \`?\` is optional; a|b|c=a is a choice; text(n) is at most n characters. Numbers outside a range are clamped. Unknown parameter names are errors.
 
 ${st.guide.trim()}

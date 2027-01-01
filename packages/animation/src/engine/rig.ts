@@ -9,6 +9,8 @@ const stride = (t: number, hz: number, a: number, bend: number, lean: number, ar
   const p = t * hz * TAU, k = Math.sin(p), leg = (q: number): P => { const th = Math.sin(q) * a; return [th, th - Math.max(0, Math.cos(q)) * bend - 4]; };
   return pose({ lean, lF: leg(p), lB: leg(p + Math.PI), aF: [-k * arm, -k * arm + bend * 0.45], aB: [k * arm, k * arm + bend * 0.45] });
 };
+/** Strides a second of everything that goes on foot; a foot comes down twice in each. */
+export const STRIDES: Record<string, number> = { walk: 0.95, run: 1.7, sneak: 0.55, crawl: 0.8 };
 const TABLE = {
   stand: (t) => pose({ lean: s(t, 0.22) * 0.8, aF: [7 + s(t, 0.2) * 1.5, 14], neck: s(t, 0.13) * 2 }),
   walk: (t) => stride(t, 0.95, 26, 42, 4, 24),

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { framing, type Directions } from "../../engine/direct.ts";
-import { actAt, actionTimes, cameraParams, carriers, seated, checkStage, FEELS, itemBase, keepReadable, lens, MARGIN, onScreen, project, ride, type ItemState, type Readable } from "../../engine/acting.ts";
+import { actAt, actionTimes, footfalls, cameraParams, carriers, seated, checkStage, FEELS, itemBase, keepReadable, lens, MARGIN, onScreen, project, ride, type ItemState, type Readable } from "../../engine/acting.ts";
 import { faceIn, faceLost, freePlace, keepFace, moments, roomFor, TOO_MUCH, upTogether, shared as overlap, type Box, type Face } from "../../engine/faces.ts";
 import { canvas, fit, font, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
 import { clamp, ease, hash, ramp, rng, type P } from "../../engine/math.ts";
@@ -143,9 +143,11 @@ export const drawStage = (c: SceneCtx<SP & Record<string, unknown>>) => {
 export const stageSounds = (c: SoundCtx<SP & Record<string, unknown>>): Sfx[] => {
   const p = c.params, out: Sfx[] = p.labels.map((l) => ({ at: c.cue(l.at), id: "pencil", gain: 0.6 }));
   const whole = [...p.sketches, ...p.props, ...p.actors], flown = new Set<unknown>(carriers(whole).flatMap((j, i) => (j >= 0 ? [whole[i]] : [])));
+  for (const it of whole) { if ("kind" in it && it.kind === "figure" && !flown.has(it)) for (const f of footfalls(it as any, (x) => c.cue(x), c.dur, seedOf(it as any, 1) % 9, 10)) out.push({ at: f.t, id: "step", gain: f.gait === "run" ? 0.7 : 0.45 }); }
   for (const it of [...p.actors, ...p.props, ...p.sketches]) for (const { t, a } of actionTimes([it], (x) => c.cue(x))) {
     const id = ({ appear: a.how === "drop" ? "thud" : a.how === "pop" ? "pop" : a.how === "left" || a.how === "right" ? "whoosh" : "paper", topple: "thud", jump: "boing", say: "tap", scale: "slide", shake: "static" } as Record<string, string>)[a.do]; if (id) out.push({ at: t + (a.do === "topple" || a.how === "drop" ? a.dur * 0.36 : 0), id, gain: 0.7 });
-    if (a.do === "move" && a.gait !== "glide" && !flown.has(it)) out.push({ at: t, id: "footsteps", gain: 0.4 });
+    if (a.do === "vanish" && a.how !== "fade") out.push({ at: t, id: a.how === "pop" ? "pop" : "zip", gain: 0.7 });
+    if (a.do === "move" && !("kind" in it) && !flown.has(it)) out.push({ at: t + 0.1, id: a.dur < 0.5 ? "zip" : "slide", gain: 0.45 });
   }
   for (const s of p.stirs ?? []) out.push({ at: c.cue(s.at) + (s.kind === "plop" ? 0.3 : 0), id: stirSfx[s.kind], gain: 0.45 });
   return out.slice(0, 40);

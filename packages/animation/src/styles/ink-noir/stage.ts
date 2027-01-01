@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { framing } from "../../engine/direct.ts";
 import { faceIn, faceLost, freePlace, keepFace, moments, roomFor, TOO_MUCH, upTogether, type Box, type Face, type Setting } from "../../engine/faces.ts";
-import { actAt, actionTimes, cameraParams, carriers, seated, ride, checkStage, FEELS, itemBase, keepReadable, lens, onScreen, project, type Frame, type ItemState, type Readable } from "../../engine/acting.ts";
+import { actAt, actionTimes, footfalls, cameraParams, carriers, seated, ride, checkStage, FEELS, itemBase, keepReadable, lens, onScreen, project, type Frame, type ItemState, type Readable } from "../../engine/acting.ts";
 import { canvas, fit, font, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
 import { clamp, ease, hash, lerp, noise, ramp, TAU, type P } from "../../engine/math.ts";
 import { ellipse, parseSvgPath, spline } from "../../engine/paths.ts";
@@ -195,13 +195,18 @@ export const stageSounds = (c: SoundCtx<StageParams & Record<string, unknown>>):
   const p = c.params, out: Sfx[] = p.lightning.map((a) => ({ at: c.cue(a) + 0.15, id: "thunder", gain: 0.9 }));
   if (p.weather === "rain") out.push({ at: 0, id: "gust", gain: 0.5 });
   const whole = [...p.sketches, ...p.props, ...p.actors], flown = new Set<unknown>(carriers(whole).flatMap((j, i) => (j >= 0 || (whole[i]!.y < 50 && whole[i]!.actions.every((a: any) => (a.y ?? 0) < 50)) ? [whole[i]] : [])));
+  whole.forEach((it, i) => { if ("kind" in it && it.kind === "person" && !flown.has(it)) for (const f of footfalls(it, (x) => c.cue(x), c.dur, ((hash(hash(c.seed, i) % 9999) % 100) / 10), 12)) out.push({ at: f.t, id: "step", gain: f.gait === "run" ? 0.9 : f.gait === "sneak" ? 0.35 : 0.6 }); });
+  for (const w of p.words) out.push({ at: c.cue(w.at), id: w.size >= 7 ? "stamp" : w.style === "whisper" ? "whisper" : "scrape", gain: w.size >= 7 ? 0.8 : 0.4 });
   for (const it of [...p.actors, ...p.props]) for (const { t, a } of actionTimes([it], (x) => c.cue(x))) {
-    if (a.do === "move" && "kind" in it && it.kind === "person" && a.gait !== "glide" && !flown.has(it)) out.push({ at: t, id: "footsteps", gain: 0.55 });
+    if (a.do === "vanish" && a.how !== "fade") out.push({ at: t + a.dur * (a.how === "pop" ? 0.7 : 0.2), id: a.how === "pop" ? "vanish" : "whoosh", gain: 0.9 });
+    if (a.do === "appear" && !("kind" in it && it.kind === "creature") && ["pop", "left", "right", "rise"].includes(a.how)) out.push({ at: t, id: a.how === "pop" ? "tap" : a.how === "rise" ? "scrape" : "whoosh", gain: 0.6 });
+    if (a.do === "shake") out.push({ at: t, id: "creak", gain: 0.5 });
+    if (a.do === "jump") out.push({ at: t + a.dur, id: "step", gain: 1 });
     if (a.do === "move" && "kind" in it && it.kind === "creature") out.push({ at: t, id: "scrape", gain: 0.6 });
     if (a.do === "topple") out.push({ at: t + a.dur * 0.36, id: "thud" });
     if (a.do === "appear" && a.how === "drop") out.push({ at: t + a.dur * 0.36, id: "thud" });
     if (a.do === "appear" && "kind" in it && it.kind === "creature" && a.how !== "fade") out.push({ at: t, id: "sting", gain: 0.6 });
-    if (a.do === "set" && "prop" in it && it.prop === "door") out.push({ at: t, id: "creak" });
+    if (a.do === "set" && "prop" in it) out.push(it.prop === "door" ? { at: t, id: "creak" } : { at: t, id: "click", gain: 0.6 });
     if (a.do === "set" && "kind" in it && it.kind === "creature" && a.to > 0.6) out.push({ at: t, id: "growl", gain: 0.8 });
   }
   if (p.scare) out.push(...scareSounds(p.scare, c.cue(p.scare.at)));

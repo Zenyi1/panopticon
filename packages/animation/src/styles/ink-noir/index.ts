@@ -1,6 +1,5 @@
 import { bleed, cut, dip, fade, flash, iris, push, whip } from "../../engine/transitions.ts";
 import type { StyleDef } from "../../engine/style.ts";
-import { music } from "./music.ts";
 import { paperOverlay } from "./pen.ts";
 import { MOODS, scenes } from "./scenes.ts";
 import { inkCast } from "./direct.ts";
@@ -28,7 +27,7 @@ export const inkNoir: StyleDef = {
 - Lettering and speech never cover a face: they move aside or shrink, and you are told when there is no room. Somebody who vanishes or walks out on a quoted word is gone by the end of it. A person who travels in or on something \`rides\` its id and is not given moves of their own.
 - Never ask for strobing. Lightning strikes closer than half a second are merged into one.
 - \`transition\`: cut most of the time; bleed for a change of place; blackout for lost time; smash (a short soft swell of light) for a shock; iris for old-story chapters.`,
-  scenes, moods: MOODS, cast: inkCast, music, overlay: paperOverlay,
+  scenes, moods: MOODS, cast: inkCast, score: { palette: "dark", room: 0.3, moods: { uneasy: ["tension", 0.4], calm: ["curious", 0.3], dread: ["dread", 0.55], panic: ["chase", 0.85], sorrow: ["sad", 0.4], silence: ["none", 0] } }, overlay: paperOverlay,
   captions: { font: "GrenzeX", size: 86, color: (t) => t.paper!, active: () => "#ffffff", edge: (t) => t.ink!, box: (t) => t.accent!, wobble: 0.012 },
   transitions: { cut, bleed: bleed("ink", 0.55, "whoosh"), fade: fade(0.4), blackout: dip("ink", 0.5), iris: iris("ink", 0.65), whip: whip(0.22), push: push(0.3, "whoosh"), smash: flash("paper", 0.36, "boom") },
   defaultTransitions: ["cut", "cut", "bleed", "cut", "whip", "cut", "blackout"],

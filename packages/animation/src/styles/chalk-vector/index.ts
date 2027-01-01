@@ -1,28 +1,7 @@
-import { addPan, buf, mallet, midi, pad, pluck, reverb, thump, noiseHit, filter } from "../../audio/dsp.ts";
-import { noise, rng } from "../../engine/math.ts";
 import { cut, fade, push, whip, wipe, slam } from "../../engine/transitions.ts";
-import type { MusicCtx, StyleDef } from "../../engine/style.ts";
+import type { StyleDef } from "../../engine/style.ts";
 import { toothOverlay } from "./draw.ts";
 import { MOODS, scenes } from "./scenes.ts";
-
-/** Marimba and plucked strings over soft pads; it thickens while an argument builds and opens up on the answer. */
-const music = (c: MusicCtx): [Float32Array, Float32Array] => {
-  const L = buf(c.dur), R = buf(c.dur), r = rng("chalk-music", c.seed), key = r.int(48, 55), beat = 60 / r.int(92, 116), prog = r.pick([[0, 5, 3, 4], [0, 3, 5, 4], [0, 2, 3, 4], [5, 3, 0, 4], [0, 4, 5, 3]]), scale = [0, 2, 4, r.chance(0.3) ? 6 : 5, 7, 9, 11], deg = (d: number) => key + scale[((d % 7) + 7) % 7]! + 12 * Math.floor(d / 7);
-  const pat = Array.from({ length: 8 }, (_, i) => (i === 0 || r.chance(0.62) ? r.pick([0, 2, 4, 7, 9]) : -1)), pat2 = Array.from({ length: 8 }, () => (r.chance(0.4) ? r.pick([4, 7, 9, 11]) : -1));
-  for (let bar = 0; bar * beat * 4 < c.dur; bar++) {
-    const t0 = bar * beat * 4, ch = prog[bar % 4]!, m = (n: string) => c.mood(n, t0 + beat), quiet = 1 - m("silence") * 0.95, build = m("building"), aha = m("aha"), calm = m("calm"), puz = m("puzzled");
-    for (const [i, d] of [0, 2, 4].entries()) addPan(L, R, pad(midi(deg(ch + d) + (puz > 0.5 && i === 1 ? -1 : 0)), beat * 4.6, bar * 3 + i, 1.1), t0, (0.13 + aha * 0.09 + calm * 0.05) * quiet, i * 0.5 - 0.5);
-    for (let i = 0; i < 8; i++) {
-      const t = t0 + (i * beat) / 2, p = (bar >> 2) % 2 ? pat2[i]! : pat[i]!; if (p >= 0 && !(calm > 0.5 && i % 2)) addPan(L, R, mallet(midi(deg(ch + p) + 12), 0.8, 0.35), t, (0.24 + aha * 0.08) * quiet * (puz > 0.5 && i > 3 ? 0.2 : 1) * (0.85 + 0.15 * noise(bar * 8 + i, 3)), noise(i * 2.1, 5) * 0.7);
-      if ((build > 0.4 || aha > 0.4) && i % 2 === 1) addPan(L, R, pluck(midi(deg(ch + [0, 2, 4, 2][i >> 1]!)), 0.5, 0.5, i + 1), t, 0.2 * Math.max(build, aha) * quiet, 0.4);
-      if ((build > 0.4 || aha > 0.4) && bar % 1 === 0) addPan(L, R, filter("hp", noiseHit(0.05, 0.0004, 0.012, i + 7), 6000), t, 0.05 * quiet, -0.3);
-    }
-    addPan(L, R, mallet(midi(deg(ch) - 12), 1.1, 0.05), t0, 0.34 * quiet); addPan(L, R, mallet(midi(deg(ch) - 12), 0.9, 0.05), t0 + beat * 2.5, 0.22 * quiet);
-    if (aha > 0.4) { addPan(L, R, thump(110, 48, 0.09), t0, 0.35 * aha); addPan(L, R, thump(110, 48, 0.09), t0 + beat * 2, 0.35 * aha); if (bar % 2 === 0) for (let i = 0; i < 4; i++) addPan(L, R, mallet(midi(deg(ch + i * 2) + 24), 0.9, 0.2), t0 + i * beat * 0.25, 0.12 * aha, i * 0.4 - 0.6); }
-  }
-  reverb(L, R, 0.16, 0.74, 0.35);
-  return [L, R];
-};
 
 export const chalkVector: StyleDef = {
   id: "chalk-vector", name: "Chalk Vector",
@@ -47,7 +26,7 @@ export const chalkVector: StyleDef = {
 - The strip below the captions looks after itself: margin sketches and results already found. Finished equation lines climb the board, and \`equation\` keeps the previous shot's picture above it.
 - No shot should be one lone still shape: build it, label it, cut it, or compare it.
 - Moods drive the music: curious, building (rhythm grows), aha (opens up; save it for the moment it clicks), puzzled, calm, silence.`,
-  scenes, moods: MOODS, music, punch: 1.1, overlay: toothOverlay,
+  scenes, moods: MOODS, score: { palette: "bright", room: 0.16, moods: { curious: ["curious", 0.4], building: ["driving", 0.55], aha: ["wonder", 0.85], puzzled: ["sneaky", 0.35], calm: ["curious", 0.22], silence: ["none", 0] } }, punch: 1.1, overlay: toothOverlay,
   captions: { font: "BricX", size: 76, color: (t) => t.chalk!, active: (t) => t.board!, edge: (t) => t.board!, box: (t) => t.yellow! },
   transitions: { cut, wipe: wipe("chalk", 0.4, "whoosh"), fade: fade(0.3), push: push(0.3, "whoosh"), whip: whip(0.24), smash: slam(0.18, "thud") },
   defaultTransitions: ["cut", "wipe", "cut", "fade", "push"],

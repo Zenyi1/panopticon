@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { WordTiming } from "@pan/core";
+import type { Mood } from "../audio/plan.ts";
+import type { Palette } from "../audio/score.ts";
 import type { Canvas, G } from "./canvas.ts";
 import type { At } from "./cues.ts";
 import { AtSchema, flag, list, num, one, optNum, optOne } from "./schema.ts";
@@ -45,7 +47,8 @@ export interface CaptionLook {
   wobble?: number;
 }
 export interface TransitionCtx { g: G; prev: Canvas; next: Canvas; p: number; theme: Theme; seed: number }
-export interface MusicCtx { dur: number; seed: number; /** 0..1 strength of a mood at time t */ mood(name: string, t: number): number; shots: { start: number; end: number; mood: string }[]; /** seconds at which the picture frightens or lands its point */ hits: number[] }
+/** What a style's own mood names mean to the music, and its band; `room` is how much space its sounds stand in. */
+export interface ScoreDef { palette: Palette; moods: Record<string, [Mood, number]>; room: number }
 export interface StyleDef {
   id: string; name: string; description: string;
   /** Written guidance on how to direct this style. */
@@ -61,7 +64,7 @@ export interface StyleDef {
   /** paper, grain, vignette: drawn over the scene and under the captions */
   overlay(g: G, time: number, theme: Theme, seed: number): void;
   moods: readonly [string, ...string[]];
-  music(c: MusicCtx): [Float32Array, Float32Array];
+  score: ScoreDef;
   /** Scene ids that make the best thumbnail, best first, with the moment to grab. */
   thumbnail: [string, number][];
 }

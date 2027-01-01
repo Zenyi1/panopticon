@@ -56,7 +56,7 @@ export const renderVideo = async (style: StyleDef, o: { script: Script; narratio
   const dir = mkdtempSync(join(o.outDir, ".render-"));
   try {
     const job: Job = { styleId: style.id, script: o.script, narration: o.narration, theme: o.theme, seed: o.seed };
-    const audio = buildSoundtrack(style, shots, o.narration, hash(o.seed, "audio"), dir);
+    const audio = buildSoundtrack(style, o.script, shots, o.narration, hash(o.seed, "audio"), dir);
     const parts = await Promise.all([audio, paint(job, frames, dir, (d) => o.onProgress?.(Math.min(0.97, (d / frames) * 0.97)))]);
     writeFileSync(join(dir, "parts.txt"), parts[1].map((f) => `file '${f.split("/").pop()}'`).join("\n"));
     const tmp = join(dir, "video.mp4"), filePath = join(o.outDir, "video.mp4"), thumbnailPath = join(o.outDir, "thumbnail.jpg");

@@ -3,7 +3,7 @@ import { FEELS, itemBase, lens, type Cam } from "../../engine/acting.ts";
 import { canvas, fit, font, saved, trace, wrap, X, Y, H, W, type G } from "../../engine/canvas.ts";
 import { alpha, clamp, ease, hash, lerp, mix, noise, ramp, rng, TAU, type P } from "../../engine/math.ts";
 import { ellipse, partial, rect, spline } from "../../engine/paths.ts";
-import { POSES } from "../../engine/rig.ts";
+import { POSES, STRIDES } from "../../engine/rig.ts";
 import { PROPS } from "../../engine/props.ts";
 import { at, flag, list, named, num, one, optAt, optText, shotList, text } from "../../engine/schema.ts";
 import { fixed } from "../../engine/cues.ts";
@@ -281,7 +281,7 @@ const passage = scene({
     drawPlaceScroll(c, cam, p.through, p.time, hash(p.through, seed), t * v * dir, true); drawWeather(c, p.weather, 0.8);
     drawLight(c, { kind: p.light, x: 50, y: 40, radius: 1, strength: 0.95 }, px + dir * 110, Y(62) - PERSON * 0.5, dir > 0 ? 0 : Math.PI, 1, []);
   },
-  sounds: (c) => [...Array.from({ length: Math.min(12, Math.floor(c.dur / 1.7)) }, (_, i) => ({ at: i * 1.7, id: "footsteps", gain: 0.55 })), ...(c.params.follower && c.params.noticeAt !== undefined ? [{ at: c.cue(c.params.noticeAt), id: "sting", gain: 0.7 }] : [])],
+  sounds: (c) => [...Array.from({ length: Math.min(60, Math.floor(c.dur * STRIDES[c.params.gait]! * 2)) }, (_, i) => { const hz = STRIDES[c.params.gait]! * 2, ph = (hash(7) % 100) / 10, n = Math.ceil(ph * hz - 0.5) + i; return { at: Math.ceil(((n + 0.5) / hz - ph) * 12 - 1e-6) / 12, id: "step", gain: c.params.gait === "run" ? 0.9 : 0.55 }; }), ...(c.params.follower && c.params.noticeAt !== undefined ? [{ at: c.cue(c.params.noticeAt), id: "sting", gain: 0.7 }] : [])],
 });
 import { layersOf } from "./places.ts";
 import { MARGIN } from "../../engine/acting.ts";
