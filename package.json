@@ -13,6 +13,7 @@
     "setup": "node packages/voice/setup.mjs && npm run build",
     "build": "npm run build -w @pan/dashboard",
     "start": "node --disable-warning=ExperimentalWarning --import tsx apps/daemon/src/main.ts",
+    "password": "node --disable-warning=ExperimentalWarning --import tsx apps/dashboard/src/server/password.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "node --import tsx --test \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\""
   },

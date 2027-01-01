@@ -1,0 +1,28 @@
+# Start:  docker compose up -d --build   (from this folder, after filling in .env)
+name: panopticon
+services:
+  app:
+    build: ..
+    restart: unless-stopped
+    environment:
+      PAN_PUBLIC_URL: https://${DOMAIN:?Set DOMAIN in deploy/.env}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - data:/data
+      - ../channels:/app/channels:ro
+    # Not published to the internet: only Caddy can reach it.
+    expose: ["4400"]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+volumes:
+  data:
+  caddy:

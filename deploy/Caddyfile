@@ -1,0 +1,5 @@
+# Gets and renews the HTTPS certificate by itself.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:4400
+}

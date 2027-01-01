@@ -7,7 +7,7 @@ It does not fit a serverless host such as Vercel: it works around the clock, ren
 videos on disk.
 
 ## What you need
-1. **A server** with Ubuntu or Debian, at least 2 processors, 8 GB memory and 80 GB disk. ARM and x86 should both work.
+1. **A server** with Ubuntu or Debian, at least 2 processors, 8 GB memory and 80 GB disk. x86 is tested; ARM should work but has not been tried.
    More processors only make rendering faster.
 2. **A web address** pointing at the server: an `A` record with the server's IP address. A subdomain of a domain you own is
    fine. It is needed for the padlock (HTTPS) and for the Google and Meta sign-ins, which do not accept a bare IP address.
