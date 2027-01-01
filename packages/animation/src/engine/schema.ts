@@ -5,10 +5,18 @@ import { parseSvgPath } from "./paths.ts";
 /** How a parameter is written in the guide the script writer reads. */
 const SIG = new WeakMap<object, string>();
 const NAMED = new WeakMap<object, string>();
-const sig = <T extends z.ZodType>(s: T, text: string): T => { SIG.set(s, text); return s; };
+export const sig = <T extends z.ZodType>(s: T, text: string): T => { SIG.set(s, text); return s; };
 /** Give a shape a name so guides print it once. */
 export const named = <T extends z.ZodType>(name: string, s: T): T => { NAMED.set(s, name); return s; };
 
+const plain = (s: any): any => (s.def.type === "default" ? plain(s.def.innerType) : s);
+export const FRAMES = ["wide", "medium", "close", "extreme", "low", "high"] as const;
+/** Several pictures inside one beat. Each entry changes only what it names; everything else carries on. */
+export const shotList = (shape: z.ZodRawShape, transitions: readonly [string, ...string[]]) => list(named("Cut", sig(z.strictObject({
+  at: AtSchema, transition: one(transitions, "cut"), scene: z.strictObject({ template: z.string(), params: z.record(z.string(), z.unknown()).default({}) }).optional(),
+  ...Object.fromEntries(Object.entries(shape).map(([k, s]) => [k, plain(s).def.type === "optional" ? s : plain(s).optional()])),
+} as { at: typeof AtSchema; transition: ReturnType<typeof one>; scene: z.ZodOptional<z.ZodObject<{ template: z.ZodString; params: z.ZodDefault<z.ZodRecord<z.ZodString, z.ZodUnknown>> }>> }),
+  `{ at: At, transition: ${transitions.join("|")}=cut, scene?: { template, params } (another template for this picture), and any of ${Object.keys(shape).join(", ")} to change; what is left out carries on. Numbers used as At in here are fractions of this picture }`)), 5);
 const fmt = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 /** A number that is clamped into range instead of rejected. */
 export const num = (min: number, max: number, def: number) =>

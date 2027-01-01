@@ -3,7 +3,7 @@ import { W, H, X, Y } from "./canvas.ts";
 import type { At } from "./cues.ts";
 import { clamp, ease, lerp, noise, ramp, type EaseName } from "./math.ts";
 import { POSES, type PoseName } from "./rig.ts";
-import { at, easeOf, list, named, num, one, optNum, optOne, reqNum, text, optText } from "./schema.ts";
+import { at, easeOf, FRAMES, list, named, num, one, optNum, optOne, reqNum, text, optText } from "./schema.ts";
 
 export const FEELS = ["blank", "happy", "sad", "angry", "scared", "smug", "shocked", "tired", "suspicious", "dead"] as const;
 export type Feel = (typeof FEELS)[number];
@@ -12,12 +12,12 @@ const act = <S extends z.ZodRawShape>(name: string, shape: S) => z.strictObject(
 
 /** What any actor, prop or sketch on a stage can be told to do. */
 export const ActionSchema = named("Action", z.discriminatedUnion("do", [
-  act("move", { x: optNum(-40, 140), y: optNum(-20, 130), dur: num(0.05, 30, 1.2), gait: one(["auto", "walk", "run", "sneak", "crawl", "glide"], "auto"), ease: easeOf("smooth") }),
+  act("move", { x: optNum(-40, 140), y: optNum(-20, 130), dur: num(0.05, 30, 0.9), gait: one(["auto", "walk", "run", "sneak", "crawl", "glide"], "auto"), ease: easeOf("smooth") }),
   act("pose", { pose: one(POSES), dur: num(0, 5, 0.3) }),
   act("face", { dir: one(["left", "right", "viewer", "away"]) }),
-  act("appear", { how: one(HOW, "fade"), dur: num(0, 10, 0.5) }),
-  act("vanish", { how: one(HOW, "fade"), dur: num(0, 10, 0.5) }),
-  act("scale", { to: reqNum(0.05, 6), dur: num(0, 30, 0.8), ease: easeOf("smooth") }),
+  act("appear", { how: one(HOW, "fade"), dur: num(0, 10, 0.35) }),
+  act("vanish", { how: one(HOW, "fade"), dur: num(0, 10, 0.35) }),
+  act("scale", { to: reqNum(0.05, 6), dur: num(0, 30, 0.5), ease: easeOf("smooth") }),
   act("rotate", { to: reqNum(-1080, 1080), dur: num(0, 30, 0.6), ease: easeOf("smooth") }),
   act("shake", { amount: num(0, 5, 1), dur: num(0.05, 30, 0.6) }),
   act("jump", { height: num(0, 60, 8), dur: num(0.1, 5, 0.5) }),
@@ -91,21 +91,28 @@ export const actAt = (it: Item, t: number, cue: (a: At) => number, seed: number)
 export const actionTimes = (items: { actions: Action[] }[], cue: (a: At) => number) => items.flatMap((i) => i.actions.map((a) => ({ t: cue(a.at), a: a as any })));
 
 export const CameraSchema = named("CameraMove", z.strictObject({
-  at, x: optNum(0, 100), y: optNum(0, 100), zoom: optNum(1, 3.5), tilt: optNum(-20, 20), shake: optNum(0, 5), dur: num(0, 30, 1.5), ease: easeOf("smooth"), follow: optText(24),
+  at, x: optNum(0, 100), y: optNum(0, 100), zoom: optNum(1, 3.5), tilt: optNum(-20, 20), shake: optNum(0, 5), dur: num(0, 30, 0.9), ease: easeOf("smooth"), follow: optText(24),
 }));
 export type CameraMove = z.output<typeof CameraSchema>;
 export interface Cam { x: number; y: number; zoom: number; tilt: number; shake: number }
-export const cameraParams = { camera: list(CameraSchema, 10), drift: optOne(["in", "out", "left", "right", "none"]) };
-export const camAt = (moves: CameraMove[], drift: string | undefined, t: number, dur: number, cue: (a: At) => number, seed: number, where: (id: string) => { x: number; y: number } | null): Cam => {
-  const c: Cam = { x: 50, y: 45, zoom: 1.02, tilt: 0, shake: 0 };
-  const d = drift ?? (moves.length ? "none" : (["in", "out", "left", "right"] as const)[seed % 4]!), k = t / Math.max(1, dur);
+export const cameraParams = { camera: list(CameraSchema, 10), drift: optOne(["in", "out", "left", "right", "none"]), frame: optOne(FRAMES), on: optText(24) };
+export type Frame = (typeof FRAMES)[number];
+/** A camera that puts a figure on screen the way an editor would name it. `y` is its feet, `h` its height in pixels. `low` keeps its head clear of lettering at the top. */
+export const frameCam = (f: Frame, s: { x: number; y: number; h: number; depth: number; /** part of the height to look at */ look?: number }, t: number, o: { low?: boolean; side?: number; /** fixes the zoom */ zoom?: number; /** where it sits, as a fraction of the height */ ty?: number } = {}): Cam => {
+  const fill = o.zoom ? 0 : { wide: 0.38, medium: 0.68, close: 1.08, extreme: 1.5, low: 0.62, high: 0.5 }[f], ty = o.ty ?? { wide: 0.3, medium: 0.26, close: 0.3, extreme: 0.32, low: 0.17, high: 0.36 }[f] + (o.low ? 0.12 : 0), look = s.look ?? 0.88;
+  const z = o.zoom ? o.zoom * (1 + Math.min(0.14, t * 0.045)) : Math.min(f === "extreme" ? 4.4 : 3.5, Math.max(1.04, (fill * H) / s.h)) * (1 + Math.min(0.14, t * 0.045)), zoom = 1 + (z - 1) / (0.35 + 0.65 * s.depth), tx = W * (0.47 + (o.side ?? 0) * 0.1);
+  return { x: 50 + ((W / 2 + (s.x - W / 2) * z - tx) / (z * s.depth) / W) * 100, y: 45 + ((H / 2 + (s.y - s.h * look - H / 2) * z - H * ty) / (z * s.depth) / H) * 100, zoom, tilt: f === "low" ? 5 : f === "high" ? -5 : 0, shake: 0 };
+};
+export const camAt = (moves: CameraMove[], drift: string | undefined, t: number, dur: number, cue: (a: At) => number, seed: number, where: (id: string) => { x: number; y: number } | null, from?: Cam): Cam => {
+  const c: Cam = from ? { ...from } : { x: 50, y: 45, zoom: 1.02, tilt: 0, shake: 0 };
+  const d = from ? "none" : drift ?? (moves.length ? "none" : (["in", "out", "left", "right"] as const)[seed % 4]!), k = t / Math.max(1, dur), far = Math.min(0.22, 0.05 + dur * 0.045);
   for (const m of [...moves].map((m) => ({ m, s: cue(m.at) })).sort((a, b) => a.s - b.s)) {
     if (t < m.s) break;
     const e = ease(m.m.ease, ramp(t, m.s, m.m.dur)), f = m.m.follow ? where(m.m.follow) : null;
     c.x = lerp(c.x, f ? f.x : (m.m.x ?? c.x), e); c.y = lerp(c.y, f ? f.y - 14 : (m.m.y ?? c.y), e);
     c.zoom = lerp(c.zoom, m.m.zoom ?? c.zoom, e); c.tilt = lerp(c.tilt, m.m.tilt ?? c.tilt, e); c.shake = m.m.shake ?? 0;
   }
-  if (d === "in") c.zoom += 0.1 * k; else if (d === "out") c.zoom += 0.1 * (1 - k); else if (d === "left") { c.x += 2.5 - 5 * k; c.zoom += 0.06; } else if (d === "right") { c.x -= 2.5 - 5 * k; c.zoom += 0.06; }
+  if (d === "in") c.zoom += far * k; else if (d === "out") c.zoom += far * (1 - k); else if (d === "left") { c.x += 4 - 8 * k; c.zoom += 0.09; } else if (d === "right") { c.x -= 4 - 8 * k; c.zoom += 0.09; }
   return c;
 };
 export const MARGIN = 0.14; // backgrounds are painted this much wider than the frame on each side

@@ -32,6 +32,14 @@ export const walkCues = (v: unknown, f: (cue: At, path: string) => void, path = 
     else walkCues(x, f, `${path}.${k}`);
   }
 };
+/** A moment fixed in seconds from the start of the beat, for cues that must survive being moved to another shot. */
+export const fixed = (sec: number) => `@${sec.toFixed(3)}`;
+/** A copy of params with every numeric cue replaced. */
+export const mapCues = <T>(v: T, f: (n: number) => At): T => {
+  if (Array.isArray(v)) return v.map((x) => mapCues(x, f)) as T;
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, isCue(k) && typeof x === "number" ? f(x) : k === "lightning" && Array.isArray(x) ? x.map((q) => (typeof q === "number" ? f(q) : q)) : isCue(k) ? x : mapCues(x, f)])) as T;
+};
 /** Turns cues into seconds from the start of the shot. Numbers are fractions of the shot; text is spoken words. */
 export const cueResolver = (dur: number, words: WordTiming[], narration: string, params: unknown) => {
   const memo = new Map<string, number>();

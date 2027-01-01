@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { describeStyle, listStyles, renderStill, renderVideo, validateScript } from "../src/index.ts";
+import { describeStyle, listStyles, measureActivity, renderStill, renderVideo, validateScript } from "../src/index.ts";
 import { parseExpr } from "../src/engine/expr.ts";
 import { parseTex } from "../src/engine/tex.ts";
 import { walkCues, parseCue } from "../src/engine/cues.ts";
@@ -118,4 +118,38 @@ test("no style flashes more than three times a second, however it is asked", { t
     "stick-deadpan": ["page", "whip", "iris", "push", "whip"].map((transition, i) => [quick, "stage", { setting: i % 2 ? "sea" : "blank", transition }]),
   };
   for (const st of STYLES) { const s = script(worst[st.id]!), n = estimateNarration(s), f = await flashesPerSecond(new Painter(st, buildShots(st, s, n, "x"), themeFor(st, {}), 1), 0, n.durationSec); assert.ok(f.worst <= 3, `${st.id}: ${f.worst} flashes in a second`); }
+});
+
+const shotsOf = (style: string, s: ReturnType<typeof script>, seed = "x") => buildShots(STYLES.find((q) => q.id === style)!, s, estimateNarration(s), seed);
+const BAKER = { kind: "person", id: "ann", x: 34, outfit: "coat" }, BEAST = { name: "The Tare" };
+test("a beat can hold several pictures, cut on its words, and the captions run on", () => {
+  const line = "She counted six beds in the ward and then she saw the seventh bed.", s = script([[line, "stage", { still: true, place: "ward", actors: [{ ...BAKER, actions: [{ at: "counted", do: "pose", pose: "point" }] }], shots: [{ at: "the ward", frame: "close", on: "ann" }, { at: "the seventh", transition: "smash", place: "cellar" }] }]]);
+  assert.deepEqual(validateScript("ink-noir", s), []); const all = shotsOf("ink-noir", s), words = estimateNarration(s).beats[0]!.words;
+  assert.equal(all.length, 3); assert.deepEqual(all.map((q) => q.transition).slice(1), ["cut", "smash"]); assert.ok(Math.abs(all[1]!.start - words.find((w) => w.text === "the")!.start) < 0.1); assert.equal(all[2]!.params.place, "cellar"); assert.equal(all[1]!.params.place, "ward");
+  assert.ok(all.every((q) => q.captions.length)); assert.equal(all[0]!.end, all[1]!.start);
+  assert.match(validateScript("ink-noir", script([[line, "stage", { shots: [{ at: "the eighth" }] }]])).join(), /not spoken/);
+  assert.match(validateScript("ink-noir", script([[line, "stage", { shots: [{ at: "the ward", scene: { template: "closeupp" } }] }]])).join(), /closeup/);
+  assert.match(validateScript("chalk-vector", script([[line, "stage", { objects: [{ type: "dot", id: "a", at: [0, 0] }], shots: [{ at: "the ward", steps: [{ at: 0, do: "fade", target: "ghost" }] }] }]])).join(), /ghost/);
+});
+test("quiet scripts are made lively, unless they ask for stillness", { timeout: 120_000 }, async () => {
+  const long = "Nobody in the village would say who had built the house or why the windows faced the wall.", plain: Record<string, Record<string, unknown>> = { "ink-noir": { place: "parlour", actors: [BAKER] }, "stick-deadpan": { setting: "office", actors: [{ kind: "figure", id: "ann", x: 34 }] }, "chalk-vector": { objects: [{ type: "circle", center: [0, 1], r: 2.5, fill: "blue" }, { type: "text", text: "a house", at: [0, 4.4] }] } };
+  for (const [style, params] of Object.entries(plain)) {
+    const s = script([[long, "stage", params]]), n = estimateNarration(s), a = await measureActivity(style, s, n); assert.ok(a.longestStaticSec <= 2.6, `${style} is static for ${a.longestStaticSec} s`); assert.ok(a.changesPerMinute > 20, `${style}: ${a.changesPerMinute}`);
+    assert.equal(shotsOf(style, script([[long, "stage", { ...params, still: true }]])).length, 1);
+  }
+  for (const id of Object.keys(DEMOS) as (keyof typeof DEMOS)[]) { const a = await measureActivity(id, DEMOS[id], estimateNarration(DEMOS[id])); assert.ok(a.longestStaticSec <= 2, `${id} demo: ${a.longestStaticSec}`); }
+});
+test("a horror episode ends on its creature even when the script forgot to", () => {
+  const s = script([["It was out there.", "stage", { place: "field", actors: [{ kind: "creature", creature: BEAST, x: 70 }] }], ["And she was alone in the quiet house, or so she thought.", "stage", { place: "parlour", actors: [BAKER] }]]), last = shotsOf("ink-noir", s).at(-1)!;
+  assert.equal(last.beat, 1); assert.match(JSON.stringify(last.params), /The Tare/);
+});
+test("lettering that lands on other lettering is reported, and labels find their own room", () => {
+  const say = "The door opened slowly and somebody walked in.", look = (style: string, params: Record<string, unknown>) => validateScript(style, script([[say, "stage", params]])).join("\n");
+  assert.match(look("ink-noir", { words: [{ text: "Nobody came", y: 16 }, { text: "Nobody left", y: 17 }] }), /Nobody came.*on top of each other.*until/s);
+  assert.equal(look("ink-noir", { words: [{ text: "Nobody came", y: 14 }, { text: "Nobody left", y: 30 }] }), "");
+  assert.equal(look("stick-deadpan", { actors: [{ kind: "figure", id: "ann", x: 40, actions: [{ at: 0.1, do: "say", text: "Fine.", dur: 3 }] }], labels: [{ text: "not fine", to: "ann", x: 44, y: 24 }, { text: "also not fine", to: "ann", x: 46, y: 25 }] }), "");
+});
+test("scares and endings keep the flash limit", { timeout: 300_000 }, async () => {
+  loadFonts(); const st = STYLES.find((q) => q.id === "ink-noir")!, kinds = ["lunge", "behind", "grab", "closer", "chase", "swarm", "face", "arrive"];
+  const s = script(kinds.map((kind) => ["It struck now.", "stage", { place: "ward", actors: [BAKER], lightning: [0.3], scares: [{ at: 0.3, kind, creature: BEAST, target: "ann" }], transition: "smash" }, 0.6])), f = await flashesPerSecond(new Painter(st, buildShots(st, s, estimateNarration(s), "x"), themeFor(st, {}), 1), 0, estimateNarration(s).durationSec); assert.ok(f.worst <= 3, `${f.worst} flashes in a second`);
 });

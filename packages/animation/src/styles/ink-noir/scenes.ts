@@ -5,8 +5,9 @@ import { alpha, clamp, ease, hash, lerp, mix, noise, ramp, rng, TAU, type P } fr
 import { ellipse, partial, rect, spline } from "../../engine/paths.ts";
 import { POSES } from "../../engine/rig.ts";
 import { PROPS } from "../../engine/props.ts";
-import { at, flag, list, named, num, one, optAt, optText, text } from "../../engine/schema.ts";
-import { common, scene, type SceneCtx, type Sfx, type Theme } from "../../engine/style.ts";
+import { at, flag, list, named, num, one, optAt, optText, shotList, text } from "../../engine/schema.ts";
+import { fixed } from "../../engine/cues.ts";
+import { common, scene, type SceneCtx, type SceneDef, type Sfx, type Theme } from "../../engine/style.ts";
 import { SFX } from "../../audio/sfx.ts";
 import { CreatureSchema, HEADS, drawCreature, drawHead, resolve, type Creature } from "./creature.ts";
 import { blob, boil, brush, hatch, tick, tone, wash } from "./pen.ts";
@@ -14,10 +15,14 @@ import { drawFace, drawPerson, personLook, type PersonLook } from "./person.ts";
 import { drawForeground } from "./foreground.ts";
 import { drawLight, drawPlace, drawWeather, PLACES, TIMES, WEATHER } from "./places.ts";
 import { drawProp } from "./props.ts";
-import { checkInk, drawStage, stageSchema, stageSounds, PERSON } from "./stage.ts";
+import { checkInk, drawStage, LightSchema, stageSchema, stageSounds, PERSON } from "./stage.ts";
+import { direct } from "./direct.ts";
+import { SCARES, scareSounds } from "./scares.ts";
 
 export const MOODS = ["uneasy", "calm", "dread", "panic", "sorrow", "silence"] as const;
-export const TRANSITIONS = ["cut", "bleed", "fade", "blackout", "iris", "smash"] as const;
+export const TRANSITIONS = ["cut", "bleed", "fade", "blackout", "iris", "smash", "whip", "push"] as const;
+/** Ways to get from one picture to the next inside a beat. */
+const CUTS = ["cut", "smash", "whip", "push", "blackout"] as const;
 const base = common(MOODS, TRANSITIONS, SFX);
 const still: Cam = { x: 50, y: 45, zoom: 1.02, tilt: 0, shake: 0 };
 const mood = (c: SceneCtx<any>, rage: number, off = 0) => ({ t: tick(c.t) + off, b: boil(c.t), rage, moving: false, theme: c.theme });
@@ -29,16 +34,18 @@ const label = (g: G, th: Theme, s: string, x: number, y: number, o: { size: numb
 });
 
 // ------------------------------------------------------------------ roulette
+/** The wheel has stopped by two seconds, whatever the words do; the name is lettered when it is spoken. */
+const landing = (c: { params: any; dur: number; cue: SceneCtx<any>["cue"] }) => Math.min(2, c.dur * 0.7, Math.max(0.6, c.cue(c.params.landAt))), naming = (c: Parameters<typeof landing>[0]) => clamp(c.cue(c.params.landAt), landing(c) + 0.1, landing(c) + 2);
 const roulette = scene({
   id: "roulette",
-  summary: "The wheel of monsters. Slices show each creature's face; it spins, slows, ticks and lands on `landOn`, whose name is then lettered underneath. Change wheel, place and entries every episode; land on the words that name it.",
+  summary: "The wheel of monsters. Slices show each creature's face; it spins, slows, ticks and lands on `landOn`, whose name is then lettered underneath. It always stops within two seconds; its winner then lunges out of the wheel. Change wheel, place and entries every episode; land on the words that name it.",
   schema: z.strictObject({
     entries: list(CreatureSchema, 12, 4), landOn: text(40), landAt: at.default(0.68), turns: num(2, 9, 4), wheel: one(["carnival", "clock", "bone", "well", "tarot"], "carnival"),
     place: one(PLACES, "void"), heading: optText(40), angle: one(["front", "tilted", "low"], "front"), ...base,
   }).superRefine((v, c) => { if (!v.entries.some((e) => e.name.toLowerCase() === v.landOn.toLowerCase())) c.addIssue({ code: "custom", path: ["landOn"], message: `must be the name of one of the entries (${v.entries.map((e) => e.name).join(", ")})` }); }),
   examples: [{ entries: [{ name: "The Tollkeeper", body: "gaunt", head: "lantern" }, { name: "Mother Eel", body: "serpent" }, { name: "The Hollow Stag", body: "quadruped", head: "stag-skull", crown: "antlers" }, { name: "Miss Evergrey", body: "wraith" }, { name: "Applewife", body: "rooted" }, { name: "Hundred Hands", body: "centipede" }], landOn: "The Hollow Stag", landAt: 0.7, wheel: "bone", place: "forest", angle: "tilted" }],
   draw(c) {
-    const { g, t, params: p, theme: th, seed } = c, b = boil(t), n = p.entries.length, k = p.entries.findIndex((e) => e.name.toLowerCase() === p.landOn.toLowerCase()), tl = Math.max(0.6, c.cue(p.landAt)), won = ramp(t, tl, 0.5), slice = TAU / n;
+    const { g, t, params: p, theme: th, seed } = c, b = boil(t), n = p.entries.length, k = p.entries.findIndex((e) => e.name.toLowerCase() === p.landOn.toLowerCase()), tl = landing(c), won = ramp(t, tl, 0.35), slice = TAU / n;
     drawPlace(c, { ...still, zoom: 1.05 + t * 0.006 }, p.place, "night", hash(p.place, seed), "behind");
     g.fillStyle = alpha(tone(th, 0), 0.42); g.fillRect(0, 0, W, H); drawForeground(c);
     const u = clamp(t / tl), spin = (1 - (1 - u) ** 3) * p.turns * TAU + slice * 0.32 * (u >= 1 ? Math.exp(-(t - tl) * 6) * Math.cos((t - tl) * 14) * 0.35 : 0), rot = -Math.PI / 2 - (k + 0.5) * slice - p.turns * TAU + spin;
@@ -75,12 +82,18 @@ const roulette = scene({
       saved(g, () => { g.translate(0, -R - 62); g.rotate(kick); blob(g, spline([[-34, -34], [34, -34], [26, 14], [0, 92], [-26, 14]], true), { fill: tone(th, 0.97), seed: 5, b }); blob(g, ellipse(0, -14, 13, 13, 14), { fill: th.accent!, seed: 6, b }); });
     });
     if (p.heading) label(g, th, p.heading, W * 0.48, H * 0.082, { size: 76, max: 800, font: "Gotisch" });
-    if (won > 0) saved(g, () => { const e = ease("back", won), y = H * 0.606; g.translate(W * 0.48, y); g.scale(e, e); g.rotate(-0.015); blob(g, spline([[-460, -62], [0, -78], [450, -58], [470, 10], [440, 70], [0, 80], [-450, 66], [-474, 4]], true), { fill: tone(th, 0.02), seed: 8, b, rough: 3 }); label(g, th, p.entries[k]!.name, 0, 0, { size: 112, max: 820, color: tone(th, 1) }); });
+    // the winner leaves the wheel and comes at the viewer
+    const out = ease("back", ramp(t, tl + 0.5, 0.45)), named = ramp(t, naming(c), 0.35); if (out > 0) saved(g, () => {
+      const f = faces[k]!, tall = f.crown === "antlers" || f.head === "stag-skull" ? 0.66 : f.crown === "none" ? 1 : 0.84, near = 1 + Math.min(0.3, (t - tl) * 0.07), R2 = 235 * tall * out * near; g.fillStyle = alpha(tone(th, 0), 0.5 * clamp(out)); g.fillRect(0, 0, W, H);
+      g.translate(lerp(cx, W * 0.48, out), lerp(cy - R * 0.64, H * 0.34, out)); const q = g.createRadialGradient(0, 0, 30, 0, 0, 560); q.addColorStop(0, alpha(th.accent!, 0.85 * clamp(out))); q.addColorStop(0.6, alpha(th.accent!, 0.3 * clamp(out))); q.addColorStop(1, alpha(th.accent!, 0)); g.fillStyle = q; g.fillRect(-620, -620, 1240, 1240);
+      g.translate(0, f.head === "stag-skull" || f.crown === "antlers" ? R2 * 0.5 : 0); g.rotate(noise(t * 1.3, 5) * 0.09); drawHead(g, { ...f, head: f.head === "none" ? "round" : f.head }, R2, mood(c, 0.3 + 0.7 * named, k));
+    });
+    if (named > 0) saved(g, () => { const e = ease("back", named), y = H * 0.598; g.translate(W * 0.48, y); g.scale(e, e); g.rotate(-0.015); blob(g, spline([[-460, -62], [0, -78], [450, -58], [470, 10], [440, 70], [0, 80], [-450, 66], [-474, 4]], true), { fill: tone(th, 0.02), seed: 8, b, rough: 3 }); label(g, th, p.entries[k]!.name, 0, 0, { size: 112, max: 820, color: tone(th, 1) }); });
   },
   sounds(c) {
-    const n = c.params.entries.length, tl = Math.max(0.6, c.cue(c.params.landAt)), out: Sfx[] = [], N = Math.round(c.params.turns * n); let last = -1;
+    const n = c.params.entries.length, tl = landing(c), out: Sfx[] = [], N = Math.round(c.params.turns * n); let last = -1;
     for (let i = 1; i <= N; i++) { const at = tl * (1 - (1 - i / N) ** (1 / 3)); if (at - last > 0.045) { out.push({ at, id: "clack", gain: 0.5 + 0.4 * (at / tl) }); last = at; } }
-    return [...out, { at: tl + 0.05, id: "boom" }, { at: tl + 0.1, id: "sting", gain: 0.5 }];
+    return [...out, { at: tl + 0.05, id: "boom" }, { at: tl + 0.5, id: "growl", gain: 0.6 }, { at: naming(c), id: "sting", gain: 0.6 }];
   },
 });
 
@@ -106,9 +119,11 @@ const drawBar = (g: G, th: Theme, kind: (typeof BAR)[number], o: { label: string
 };
 const Bar = named("Bar", z.strictObject({ label: text(22), value: num(0, 150, 50), at: optAt }));
 
+/** Every bar is in by two and a half seconds; one spoken of later swells again on its word. */
+const barAt = (c: Pick<SceneCtx<any>, "cue">, q: { at?: any }, i: number) => { const first = 0.6 + i * 0.35, said = q.at === undefined ? first : c.cue(q.at); return { at: Math.min(said, first), said }; };
 const reveal = scene({
   id: "reveal",
-  summary: "Meet the creature: its body, name and stat bars filling on cue. Layouts: poster (creature above, bars below), looming (huge, leaning over the bars), specimen (drawing pinned to paper with bars as notes), tarot (a card).",
+  summary: "Meet the creature: its body, name and stat bars filling quickly, then swelling on the word that names them. Layouts: poster (creature above, bars below), looming (huge, leaning over the bars), specimen (drawing pinned to paper with bars as notes), tarot (a card).",
   schema: z.strictObject({ creature: CreatureSchema, epithet: optText(60), bars: list(Bar, 5), barStyle: one(BAR, "ink"), layout: one(["poster", "looming", "specimen", "tarot"], "poster"), place: one(PLACES, "void"), enter: one(["rise", "step-in", "unfold", "flash"], "rise"), rage: num(0, 1, 0.25), ...base }),
   examples: [{ creature: { name: "The Tollkeeper", body: "gaunt", head: "lantern", crown: "none", extras: ["chains"], limbLength: 1.5 }, epithet: "He only takes what you were about to use", bars: [{ label: "Hunger", value: 30, at: "hunger" }, { label: "Patience", value: 95, at: "patience" }, { label: "Mercy", value: 10, at: "mercy" }], barStyle: "candles", layout: "looming", place: "tunnel" }],
   draw(c) {
@@ -124,18 +139,19 @@ const reveal = scene({
     });
     // creature
     const room = floor - H * (p.epithet ? 0.205 : 0.165), hh = Math.min(room / (cr.crown === "antlers" || cr.crown === "halo" ? 1.22 : 1.08), wide ? W * 0.8 : cr.body === "blob" || cr.body === "rooted" ? W * 0.85 : W * 1.4), rage = clamp(p.rage + (big ? 0.25 * ease("smooth", ramp(t, c.dur * 0.6, 0.6)) : 0));
+    const swell = p.bars.reduce((m, q, i) => { const d = t - barAt(c, q, i).said; return d < 0 ? m : Math.max(m, Math.min(1, d / 0.12) * Math.exp(-d * 1.8)); }, 0), near = 1 + 0.05 * swell + Math.min(0.08, t * 0.012);
     saved(g, () => {
-      g.beginPath(); g.rect(0, 0, W, nb && !big ? floor + 12 : H); g.clip(); g.translate(W * 0.47, floor);
+      g.beginPath(); g.rect(0, 0, W, nb && !big ? floor + 12 : H); g.clip(); g.translate(W * 0.47 + noise(t * 0.7, 8) * 16, floor); g.scale(near, near);
       if (p.enter === "rise") g.translate(0, (1 - e) * hh); else if (p.enter === "step-in") g.translate((1 - e) * W * 0.8, 0); else if (p.enter === "unfold") g.scale(0.3 + 0.7 * e, e); else g.globalAlpha = ramp(t, 0.1, 0.22);
-      drawCreature(g, cr, hh, mood(c, rage), { side: 1, color: paper ? tone(th, 0.4) : tone(th, 0.94) });
+      drawCreature(g, cr, hh, mood(c, clamp(rage + swell * 0.7)), { side: 1, color: paper ? tone(th, 0.4) : tone(th, 0.94) });
     });
     if (big && nb) { const gr = g.createLinearGradient(0, barTop - 200, 0, barTop + 60); gr.addColorStop(0, alpha(tone(th, 0), 0)); gr.addColorStop(1, alpha(tone(th, 0), 0.86)); g.fillStyle = gr; g.fillRect(0, barTop - 200, W, H); }
     drawForeground(c);
     const nm = ramp(t, 0.35, 0.4), nc = paper ? tone(th, 0.03) : tone(th, 1); if (nm > 0) saved(g, () => { g.globalAlpha = nm; label(g, th, cr.name, W * 0.48, nameY - (1 - nm) * 30, { size: 124, max: 830, color: nc, edge: !paper }); if (p.epithet) label(g, th, p.epithet, W * 0.48, nameY + 92, { size: p.epithet.length > 34 ? 60 : 68, max: 900, font: "GrenzeM", color: paper ? tone(th, 0.25) : tone(th, 0.86), edge: !paper, lines: 1 }); });
     if (nb && paper) { g.fillStyle = alpha(tone(th, 0.03), 0.93); blob(g, [[W * 0.085, barTop - 26], [W * 0.895, barTop - 34], [W * 0.9, H * 0.637], [W * 0.08, H * 0.633]], { fill: tone(th, 0.05), seed: 4, b, rough: 2 }); }
-    p.bars.forEach((q, i) => { const s = q.at === undefined ? 0.8 + i * 0.4 : c.cue(q.at), k = ease("out", ramp(t, s, 0.8)); if (t < s - 0.25) return; saved(g, () => { g.globalAlpha = ramp(t, s - 0.25, 0.25); drawBar(g, th, p.barStyle, { label: q.label, v: q.value * k, x: W * 0.12, y: barTop + H * (0.022 + i * 0.049), w: W * 0.74, h: 86, t: tick(t), b, hot: 0, seed: i * 7 }); }); });
+    p.bars.forEach((q, i) => { const { at: s, said } = barAt(c, q, i), k = ease("out", ramp(t, s, 0.45)), now = t >= said && t < said + 1.1 ? 1 : 0; if (t < s - 0.15) return; saved(g, () => { g.globalAlpha = ramp(t, s - 0.15, 0.15); if (now) { const z = 1 + 0.05 * Math.exp(-(t - said) * 3); g.translate(W * 0.48, barTop + H * (0.022 + i * 0.049)); g.scale(z, z); g.translate(-W * 0.48, -barTop - H * (0.022 + i * 0.049)); } drawBar(g, th, p.barStyle, { label: q.label, v: q.value * k, x: W * 0.12, y: barTop + H * (0.022 + i * 0.049), w: W * 0.74, h: 86, t: tick(t), b, hot: now, seed: i * 7 }); }); });
   },
-  sounds: (c) => [{ at: 0, id: c.params.enter === "flash" ? "sting" : "boom", gain: 0.7 }, ...c.params.bars.map((q, i) => ({ at: q.at === undefined ? 0.8 + i * 0.4 : c.cue(q.at), id: "scrape", gain: 0.5 }))],
+  sounds: (c) => [{ at: 0, id: c.params.enter === "flash" ? "sting" : "boom", gain: 0.7 }, ...c.params.bars.map((q, i) => ({ at: barAt(c, q, i).said, id: i % 2 ? "scrape" : "thud", gain: 0.5 }))],
 });
 
 const stats = scene({
@@ -169,15 +185,16 @@ const closeup = scene({
   schema: z.strictObject({ subject: one(["face", "eye", "creature-face", "hand", "keyhole", "under-door", "object"]), look: Look.optional(), creature: CreatureSchema.optional(), prop: one(PROPS, "key"), label: optText(40), feel: one(FEELS, "blank"), feelAfter: one(FEELS, "scared"), changeAt: at.default(0.55), clawed: flag(false), place: one(PLACES, "void"), ...base }),
   examples: [{ subject: "keyhole", creature: { name: "Miss Evergrey" }, changeAt: "looking back", place: "bedroom" }, { subject: "face", look: { hair: "long", age: "old" }, feel: "tired", feelAfter: "shocked", changeAt: 0.6 }],
   draw(c) {
-    const { g, t, params: p, theme: th, seed } = c, b = boil(t), s = c.cue(p.changeAt), k = ease("out", ramp(t, s, 0.35)), zoom = 1.02 + (t / c.dur) * 0.09 + k * 0.03, cr = p.creature ? c.memo("cr", () => resolve(p.creature!)) : null;
+    const { g, t, params: p, theme: th, seed } = c, b = boil(t), s = c.cue(p.changeAt), k = ease("out", ramp(t, s, 0.25)), rush = (p as any).rush ? 1 : 0, zoom = 1.02 + Math.min(0.2, t * 0.045) + k * 0.06 + rush * (0.1 * t + 0.35 * (1 - ease("out", ramp(t, 0, 0.16)))), cr = p.creature ? c.memo("cr", () => resolve(p.creature!)) : null;
     drawPlace(c, { ...still, zoom: 1.5 + t * 0.01 }, p.place, "night", hash(p.place, seed), "behind"); g.fillStyle = alpha(tone(th, 0), p.subject === "object" ? 0.35 : 0.5); g.fillRect(0, 0, W, H); if (["hand", "object"].includes(p.subject)) drawForeground(c);
-    g.translate(W * 0.49, H * 0.37); g.scale(zoom, zoom); const ink = tone(th, 0.02);
+    const line = (p as any).line as string | undefined; if (rush) { const gr = g.createRadialGradient(W * 0.49, H * 0.36, 60, W * 0.49, H * 0.36, 900); gr.addColorStop(0, alpha(th.accent!, 0.85)); gr.addColorStop(0.55, alpha(mix(th.accent!, "#000000", 0.5), 0.6)); gr.addColorStop(1, alpha("#000000", 0)); g.fillStyle = gr; g.fillRect(0, 0, W, H); if (line) g.save(); }
+    g.translate(W * 0.49 + rush * noise(t * 24, 5) * 12 * Math.exp(-t * 1.5), H * (line ? 0.4 : 0.37)); g.scale(zoom, zoom); const ink = tone(th, 0.02);
     if (p.subject === "hand") { const gr = g.createRadialGradient(120, 80, 20, 120, 80, 700); gr.addColorStop(0, alpha(tone(th, 0.6), 0.9)); gr.addColorStop(1, alpha(tone(th, 0.4), 0)); g.fillStyle = gr; g.fillRect(-700, -900, 1500, 1800); }
     switch (p.subject) {
       case "face": { const R = 330, L = lookOf(p.look); blob(g, spline([[-560, 1100], [-430, R * 1.55], [-120, R * 1.15], [160, R * 1.15], [440, R * 1.5], [600, 1100]], true), { fill: tone(th, L.shade * 0.5), seed, b, rough: 2 }); // the coat below: lapels, buttons and a lit shoulder, so the body carries on under the captions
         for (const s of [-1, 1]) { brush(g, spline([[s * 130, R * 1.2], [s * 210, R * 1.9], [s * 40, 860], [s * 34, 1140]]), { w: 26, color: tone(th, 0.3), seed: s + 2, b, from: 0.5, to: 1 }); brush(g, spline([[s * 470, R * 1.62], [s * 560, 860], [s * 610, 1140]]), { w: 12, color: tone(th, s > 0 ? 0.62 : 0.24), seed: s + 5, b }); hatch(g, spline([[s * 260, 760], [s * 540, 800], [s * 600, 1140], [s * 250, 1140]], true), { angle: 1.2 * s, gap: 30, w: 6, color: tone(th, 0.2), seed: s + 7 }); }
         for (const y of [850, 960, 1070]) { blob(g, ellipse(2, y, 19, 19, 14), { fill: tone(th, 0.55), seed: y, b, rough: 0.6 }); blob(g, ellipse(-1, y - 3, 6, 6, 8), { fill: tone(th, 0.1), seed: y, b, rough: 0.3 }); } blob(g, [[-110, R * 0.6], [130, R * 0.6], [150, R * 1.5], [-120, R * 1.5]], { fill: tone(th, 0.5), seed: 2, b }); g.translate(noise(tick(t) * (k ? 14 : 0.7), 2) * (k ? 5 : 8), noise(tick(t) * 0.5, 3) * 7); drawFace(g, R, L, k > 0.4 ? p.feelAfter : p.feel, "viewer", { t, b, th, seed }); hatch(g, spline([[-R * 0.7, -R * 0.3], [-R * 0.2, -R * 0.5], [-R * 0.2, R * 0.9], [-R * 0.55, R * 0.7]], true), { angle: 1, gap: 20, w: 7, color: tone(th, 0.16), seed }); break; }
-      case "creature-face": if (cr) { const R = cr.crown === "antlers" ? 190 : 270; if (p.subject === "creature-face") { blob(g, spline([[-620, 1300], [-480, R * 1.9], [-150, R], [150, R], [480, R * 1.9], [620, 1300]], true), { fill: ink, seed, b, rough: 4 }); } g.translate(0, cr.crown === "antlers" ? 90 : 0); g.rotate(noise(t * 0.4, 2) * 0.07); drawHead(g, { ...cr, head: cr.head === "none" ? "round" : cr.head }, R, mood(c, k)); } else label(g, th, "?", 0, 0, { size: 400, max: 500 }); break;
+      case "creature-face": if (cr) { const R = cr.crown === "antlers" ? 190 : 270; if (p.subject === "creature-face") { blob(g, spline([[-620, 1300], [-480, R * 1.9], [-150, R], [150, R], [480, R * 1.9], [620, 1300]], true), { fill: ink, seed, b, rough: 4 }); } g.translate(0, cr.crown === "antlers" ? 90 : 0); g.rotate(noise(t * 0.4, 2) * 0.07); drawHead(g, { ...cr, head: cr.head === "none" ? "round" : cr.head }, R, { ...mood(c, k), t: tick(t) * (1 + rush * 2) }); if (rush && line && t > 0.35) { g.restore(); saved(g, () => { g.globalAlpha = ramp(t, 0.35, 0.3); label(g, th, line, W * 0.48, H * 0.1, { size: 104, max: 860, lines: 2, font: "GotischX" }); }); } else if (rush && line) g.restore(); } else label(g, th, "?", 0, 0, { size: 400, max: 500 }); break;
       case "eye": {
         const w = 460, op = 0.52 + k * 0.26 - (noise(t * 1.2, seed) > 0.86 ? 0.45 : 0), lid = (d: number) => spline([[-w, 30], [-w * 0.45, -w * op * 0.86 * d], [w * 0.1, -w * op * d], [w * 0.66, -w * op * 0.58 * d], [w, 0]]), lo = spline([[w, 0], [w * 0.5, w * op * 0.56], [-w * 0.1, w * op * 0.7], [-w * 0.6, w * op * 0.46], [-w, 30]]);
         blob(g, spline([[-760, -700], [760, -700], [900, 1700], [-900, 1700]], true), { fill: tone(th, 0.62), seed: 1, b }); hatch(g, spline([[-700, -560], [600, -560], [w, -w * 0.4], [-w, -w * 0.4]], true), { angle: 0.35, gap: 26, w: 9, color: tone(th, 0.26), seed }); hatch(g, rect(-700, w * 0.52, 1400, 300), { angle: -0.4, gap: 30, w: 8, color: tone(th, 0.34), seed });
@@ -212,7 +229,7 @@ const objSize = (n: string) => propOf(n).size;
 
 // ------------------------------------------------------------------ writing
 const written = scene({
-  id: "written",
+  id: "written", quiet: true,
   summary: "Something to read, written as it is spoken: rules pinned to a door, a note, a phone conversation, a diary, a gravestone. Lines appear at their `at`; a line can be struck out (`strikeAt`) or be in another hand (`hand: accent`). Good for a list of rules; vary `surface`.",
   schema: z.strictObject({
     surface: one(["note", "door", "blackboard", "diary", "phone", "newspaper", "stone", "wall"], "note"), title: optText(44), numbered: flag(false),
@@ -312,12 +329,33 @@ const card = scene({
 const stage = scene({
   id: "stage",
   summary: "The director's scene, and the one to use most: any place, weather and light, with actors, creatures, props and your own drawings moving on cue under a moving camera. Stage one clear action per shot. Actors stand at y 58..64; nearer means larger scale and layer front. Put things in the light. A creature's `rage` (0..1) can be driven with the `set` action; `set` 1 opens a door.",
-  schema: z.strictObject({ ...stageSchema, ...base }),
+  schema: z.strictObject({ ...stageSchema, shots: shotList(stageSchema, CUTS), ...base }),
   examples: [
     { place: "corridor", light: { kind: "candle", on: "ida" }, actors: [{ kind: "person", id: "ida", x: 30, scale: 0.9, outfit: "nightgown", hair: "plaits", holding: "candle", actions: [{ at: "walked", do: "move", x: 52, dur: 2.4 }, { at: "stopped", do: "feel", feel: "scared" }] }, { kind: "creature", creature: { name: "Applewife", body: "rooted" }, x: 74, scale: 0.6, layer: "back", actions: [{ at: "waiting", do: "appear", how: "fade", dur: 1.5 }] }], camera: [{ at: "stopped", follow: "ida", zoom: 1.7, dur: 0.6 }], mood: "dread" },
+    { place: "ward", light: { kind: "lamp", x: 40, y: 20 }, actors: [{ kind: "person", id: "nurse", x: 36, outfit: "uniform", hair: "bun" }], scares: [{ at: "behind her", kind: "behind", creature: { name: "The Night Porter" }, target: "nurse" }], shots: [{ at: "counted", frame: "close", on: "nurse" }, { at: "seven", transition: "smash", frame: "wide" }], mood: "dread" },
     { place: "shore", weather: "rain", light: { kind: "moon" }, lightning: ["flash"], props: [{ prop: "boat", x: 64, y: 64, scale: 1.3 }], sketches: [{ x: 24, y: 63, size: 26, strokes: [{ d: "M10 100 L20 40 L50 10 L80 40 L90 100 Z", fill: "ink", line: "paper", width: 2 }] }], words: [{ text: "Nobody rowed it here", at: 0.6, y: 14 }], camera: [{ at: 0, zoom: 1.1 }, { at: "boat", x: 64, zoom: 1.8, dur: 2 }] },
   ],
-  check: (c) => checkInk(c as any), draw: (c) => drawStage(c as any), sounds: (c) => stageSounds(c as any),
+  check: (c) => checkInk(c as any), draw: (c) => drawStage(c as any), sounds: (c) => stageSounds(c as any), enliven: direct,
+});
+
+const ENDINGS = { arrive: "steps out of the dark", lunge: "goes for the viewer", grab: "takes them", behind: "is at their back", closer: "is nearer each time the light returns", swarm: "is many", chase: "runs them down", face: "fills the picture" } satisfies Record<(typeof SCARES)[number], string>;
+/** The same stage, set up so that the creature is seen and does something. */
+const finale = (p: any, abs: (t: number) => string) => ({
+  place: p.place, time: p.time, weather: p.weather, amount: 0.6, light: p.light, lightning: [], props: [], sketches: [], words: [], camera: [], drift: "in", shots: undefined,
+  actors: [...(p.who ? [{ kind: "person", id: "who", x: 30, y: 62, scale: 1, rotate: 0, facing: "right", layer: "mid", actions: [], pose: p.pose, feel: p.feel, ...p.who }] : []), ...(["arrive", "lunge", "chase"].includes(p.act) ? [{ kind: "creature", creature: p.creature, x: p.who ? 76 : 50, y: 58, scale: 0.55, rotate: 0, facing: "left", layer: "back", rage: 0.1, actions: [{ at: abs(0.5), do: "scale", to: 0.66, dur: 1.2, ease: "smooth" }] }] : [])],
+  scares: [{ at: p.at, kind: p.act, creature: p.creature, target: p.who ? "who" : undefined }], mood: p.mood, transition: p.transition, sounds: p.sounds, captions: p.captions, still: p.still, line: p.line,
+});
+const ending = scene({
+  id: "ending",
+  summary: `How a horror episode ends: the creature fully seen, acting, and held on a strong last picture (never a fade to nothing). At \`at\` it ${Object.entries(ENDINGS).map(([k, v]) => `${v} (${k})`).join(", ")}. Leave 1.5 s or more after \`at\`, with holdSeconds if the words run out. \`line\` is lettered over the last picture.`,
+  schema: z.strictObject({ creature: CreatureSchema, act: one(SCARES, "arrive"), at: at.default(0.45), who: Look.optional(), pose: one(POSES, "stand"), feel: one(FEELS, "scared"), place: one(PLACES, "void"), time: one(TIMES, "night"), weather: one(WEATHER, "none"), light: LightSchema.default({ kind: "moon", x: 50, y: 38, on: undefined, radius: 1.3, strength: 1 }), line: optText(50), ...base }),
+  examples: [{ creature: { name: "The Tollkeeper", body: "gaunt", head: "lantern" }, act: "grab", at: "paid", who: { outfit: "raincoat", hair: "bun", holding: "lantern" }, place: "tunnel", line: "Exact change only", mood: "panic" }],
+  enliven: (c) => direct({ ...c, last: true, params: finale(c.params, c.abs) as any }).map((q) => ({ scene: "stage", ...q })),
+  draw(c) { // outside a video: whatever the director would be showing now
+    const t0 = -c.cue("@0"), pics = direct({ ...c, last: true, cast: c.params.creature, abs: (t: number) => fixed(t0 + t), params: finale(c.params, (t) => fixed(t0 + t)) as any }), k = pics.findLastIndex((q) => q.t <= c.t + 1e-6), q = pics[Math.max(0, k)]!;
+    const s = scenes.find((x) => x.id === (q.scene ?? "stage"))!; s.draw({ ...c, t: c.t - q.t, dur: (pics[k + 1]?.t ?? c.dur) - q.t, params: q.params, cue: (a, f) => c.cue(a, f) - q.t, cast: c.params.creature });
+  },
+  sounds: (c) => scareSounds({ kind: c.params.act } as any, c.cue(c.params.at)),
 });
 void itemBase; void ({} as Creature);
-export const scenes = [stage, roulette, reveal, stats, closeup, written, passage, shadow, card];
+export const scenes: SceneDef[] = [stage, ending, roulette, reveal, stats, closeup, written, passage, shadow, card];

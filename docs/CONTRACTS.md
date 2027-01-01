@@ -11,6 +11,10 @@ validateScript(styleId, script): string[] // human-readable problems, [] when fi
 renderVideo({ script, narration, styleId, theme, seed, outDir, onProgress? }): Promise<{ filePath; thumbnailPath; durationSec }>
 renderStill({ scene, styleId, theme, seed, t, outPath }): Promise<void>  // t = 0..1 through the shot
 
+measureActivity(styleId, script, narration): Promise<{ longestStaticSec; avgShotSec; changesPerMinute; quietestAt }>
+// Every style has: `stage` (free composition; `shots` = several cued pictures in one beat; `still: true` turns off automatic
+// movement) and `ending` (the climax, shown). ink-noir stages also take `scares`. Pace limits live in packages/studio/src/pacing.ts.
+
 // @pan/voice
 listVoices(): { id: string; name: string; accent: string }[]
 narrate({ beats: Script["beats"], voice: { id, speed }, language, outDir }): Promise<Narration>

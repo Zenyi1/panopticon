@@ -5,15 +5,17 @@ import { clamp, ease, hash, lerp, ramp, rng, TAU, type P } from "../../engine/ma
 import { ellipse, rect, sampleN, spline } from "../../engine/paths.ts";
 import { PROPS } from "../../engine/props.ts";
 import { POSES } from "../../engine/rig.ts";
-import { at, flag, list, named, num, one, optAt, optOne, optText, reqNum, text } from "../../engine/schema.ts";
+import { at, flag, list, named, num, one, optAt, optOne, optText, reqNum, shotList, text } from "../../engine/schema.ts";
 import { common, scene, type SceneCtx } from "../../engine/style.ts";
 import { SFX } from "../../audio/sfx.ts";
 import { drawFigure, drawHead, drawThing, figureLook, mini, seedOf, type Look } from "./figure.ts";
 import { arrow, bubble, col, COLOURS, lump, marker, shape, step, wob, write } from "./pen.ts";
+import { direct } from "./direct.ts";
 import { checkStick, drawStage, PERSON, SETTINGS, setting, stageSchema, stageSounds } from "./stage.ts";
 
 export const MOODS = ["deadpan", "busy", "pompous", "doom", "awkward", "triumphant", "silence"] as const;
-export const TRANSITIONS = ["cut", "whip", "push", "page", "fade", "iris"] as const;
+export const TRANSITIONS = ["cut", "whip", "push", "page", "fade", "iris", "smash"] as const;
+const CUTS = ["cut", "smash", "whip", "push"] as const;
 const base = common(MOODS, TRANSITIONS, SFX), CX = W * 0.485;
 const evenly = (c: Pick<SceneCtx<any>, "cue" | "dur">, a: any, i: number, n: number, from = 0.04, to = 0.85) => (a === undefined ? c.dur * lerp(from, to, n > 1 ? i / n : 0) : c.cue(a));
 const snap = (t: number, s: number) => (t < s ? 0 : t < s + 0.07 ? 0.6 : t < s + 0.14 ? 1.12 : 1);
@@ -34,13 +36,53 @@ const heading = (c: SceneCtx<any>, s: string | undefined, y = 0.105, size = 92) 
 
 const stage = scene({
   id: "stage", summary: "A set with stick figures, crowds, props, your own sketches and handwritten labels with arrows, all acting on cue. Use this for most shots; the jokes live in the staging: hold still, then one thing happens on the word.",
-  schema: z.strictObject({ ...stageSchema, ...base }),
+  schema: z.strictObject({ ...stageSchema, shots: shotList(stageSchema, CUTS), ...base }),
   examples: [
     { setting: "throne-room", actors: [{ kind: "figure", id: "king", x: 70, y: 60, pose: "sit", hat: "crown", wear: "robe", colour: "red", fuzz: "beard", actions: [{ at: "agreed", do: "say", text: "Fine.", dur: 1.5 }] }, { kind: "figure", x: 24, wear: "tunic", colour: "green", facing: "right", holding: "scroll", actions: [{ at: 0.05, do: "appear", how: "left" }, { at: "agreed+0.4", do: "feel", feel: "shocked" }] }], labels: [{ text: "has not read it", to: "king", x: 40, y: 14, at: 0.55 }] },
+    { setting: "castle", actors: [{ kind: "figure", id: "duke", x: 34, hat: "crown", wear: "robe", colour: "blue", pose: "point" }], props: [{ prop: "cannon", x: 74 }], shots: [{ at: "nobody", frame: "close", on: "duke" }, { at: "on fire", transition: "smash", setting: "battlefield", props: [{ prop: "cannon", x: 70, rotate: 160 }] }] },
     { setting: "battlefield", actors: [{ kind: "crowd", id: "army", count: 24, x: 30, colour: "blue", armed: true, actions: [{ at: 0.6, do: "set", to: 0.2, dur: 0.6 }] }], props: [{ prop: "emu", x: 78, scale: 1.4, facing: "left", actions: [{ at: 0.3, do: "appear", how: "pop" }] }], camera: [{ at: 0.6, x: 40, y: 55, zoom: 1.3, dur: 0.2 }] },
   ],
-  draw: (c) => drawStage(c as any), check: (c) => checkStick(c as any), sounds: (c) => stageSounds(c as any),
+  draw: (c) => drawStage(c as any), check: (c) => checkStick(c as any), sounds: (c) => stageSounds(c as any), enliven: direct,
 });
+const GAGS = { squash: "`prop` drops on them out of the sky", stamp: "the verdict in `line` is stamped across their portrait", museum: "the whole thing turns out to be a small painting nobody is looking at", trapdoor: "the floor opens under them mid-pose", stampede: "a herd of `prop` carries them off" } as const;
+const ending = scene({
+  id: "ending", summary: `The last picture, and it is a joke, not a fade-out. At \`at\`: ${Object.entries(GAGS).map(([k, v]) => `${k} (${v})`).join("; ")}. Then it holds; \`line\` is the dry last caption. Leave 1.5 s after \`at\`, with holdSeconds if needed.`,
+  schema: z.strictObject({ gag: one(Object.keys(GAGS) as [string, ...string[]]), look: LookSchema, feel: one(FEELS, "smug"), pose: one(POSES, "stand"), prop: one(PROPS, "anvil"), setting: one(SETTINGS, "blank"), at: at.default(0.45), line: optText(44), ...base }),
+  examples: [{ gag: "stampede", look: { hat: "steel-helmet", wear: "uniform", colour: "green" }, prop: "emu", setting: "field", at: "the birds won", line: "Birds 1, army 0" }],
+  draw(c) {
+    const { g, t, params: p, theme: th } = c, b = wob(t), s = Math.min(c.cue(p.at), c.dur - 0.9), u = t - s, look = p.look as Look, seed = seedOf(look, 1), fig = (h: number, feel: string, pose: string, dir = "viewer", flip = 1) => drawFigure(g, look, { ...mood({}, feel, pose), dir, flip }, h, { t: step(t), b, th, seed }), gy = H * 0.62;
+    const hit = u > 0 ? Math.exp(-u * 7) * 26 : 0, line = (y: number, from: number) => { if (p.line) write(g, p.line, CX, y, { size: 104, max: 860, lines: 2, th, p: ramp(u, from, 0.35) }); };
+    if (p.gag === "stamp") {
+      blank(c, true); const z = 1 + 0.06 * Math.min(1, t / 2); saved(g, () => { g.translate(CX + (hit ? Math.sin(t * 90) * hit : 0), H * 0.36); g.scale(z, z); shape(g, rect(-370, -470, 740, 900), { fill: col(th, "yellow"), th, seed: 1, b, w: 9 }); shape(g, rect(-325, -425, 650, 810), { fill: col(th, "cream"), th, seed: 2, b, w: 6 }); saved(g, () => { trace(g, rect(-325, -425, 650, 810)); g.clip(); g.translate(0, 980); fig(1260, u > 0.35 ? "blank" : p.feel, "stand"); }); });
+      if (u > 0) { const k = 1 + 1.6 * (1 - ease("out", Math.min(1, u / 0.12))); saved(g, () => { g.translate(CX, H * 0.41); g.rotate(-0.2); g.scale(k, k); g.globalAlpha = Math.min(1, u / 0.06); const q = p.line ?? "NO"; g.font = "150px MaliB"; let size = 150; while (size > 56 && g.measureText(q.toUpperCase()).width > 760) { size -= 6; g.font = `${size}px MaliB`; } const w = g.measureText(q.toUpperCase()).width / 2 + 46; shape(g, rect(-w, -size * 0.85, w * 2, size * 1.7), { fill: th.paper!, line: col(th, "red"), th, seed: 6, w: 17 }); g.textAlign = "center"; g.fillStyle = col(th, "red"); g.fillText(q.toUpperCase(), 0, size * 0.35); }); }
+      return;
+    }
+    if (p.gag === "museum") { // pull back: it was only ever a picture on a wall
+      const k = ease("smooth", ramp(t, s, 0.55)), z = lerp(3.05, 1, k), px = CX, py = H * 0.29; blank(c); saved(g, () => { g.translate(px, lerp(H * 0.36, py, k)); g.scale(z, z); g.translate(-px, -py); saved(g, () => { g.globalAlpha = 0.55; shape(g, rect(-400, -300, W + 800, H * 0.9), { fill: col(th, "pink"), line: null, th, seed: 3 }); }); shape(g, rect(-400, H * 0.56, W + 800, H), { fill: col(th, "brown"), th, seed: 4, b, w: 8 });
+        shape(g, rect(px - 235, py - 285, 470, 570), { fill: col(th, "yellow"), th, seed: 1, b, w: 8 }); saved(g, () => { trace(g, rect(px - 195, py - 245, 390, 490)); g.clip(); g.translate(px, py + 210); g.scale(0.36, 0.36); g.translate(-CX, -gy); setting(c, p.setting === "blank" ? "field" : p.setting); g.translate(CX, gy); fig(PERSON * 1.55, p.feel, p.pose); }); shape(g, rect(px - 90, py + 312, 180, 46), { fill: "#ffffff", th, seed: 5, b, w: 5 });
+        const w = -200 + ramp(u, 0.5, 2.4) * (W * 0.8); saved(g, () => { g.translate(w, H * 0.655); drawFigure(g, { hat: "cap", wear: "coat", colour: "blue", hair: "short", hairColour: "brown", fuzz: "none", body: "stick", holding: undefined }, { ...mood({}, "tired", "walk"), dir: "right" }, PERSON * 0.95, { t: step(t), b, th, seed: 7 }); }); }); line(H * 0.83, 0.9); return;
+    }
+    setting(c, p.setting === "blank" ? "line" : p.setting, (q) => { q.translate(CX, H * 0.5); q.scale(1 + t * 0.012, 1 + t * 0.012); q.translate(-CX + (hit ? Math.sin(t * 80) * hit : 0), -H * 0.5 + hit * 0.5); });
+    if (p.gag === "squash") {
+      const fall = u < -0.0 ? 0 : Math.min(1, u / 0.14), flat = fall >= 1, size = 640; if (u < 0) { saved(g, () => { g.globalAlpha = 0.28 * ramp(t, s - 0.7, 0.7); g.fillStyle = "#000"; g.beginPath(); g.ellipse(CX, gy + 6, 250 * ramp(t, s - 0.7, 0.7), 30, 0, 0, TAU); g.fill(); }); }
+      saved(g, () => { g.translate(CX, gy); if (flat) g.scale(1.9, 0.09); fig(PERSON * 1.35, u > -0.45 && p.feel !== "blank" ? "suspicious" : p.feel, u > -0.45 ? "look-up" : p.pose, u > -0.45 ? "right" : "viewer"); }); if (u > 0) saved(g, () => { const q = Math.max(0, 1 - Math.abs(u - 0.14) * 6) * 0.1; g.translate(CX, lerp(-300, gy - 46, fall)); g.scale(1 + q, 1 - q); drawThing(g, p.prop, size, { b, th, seed: 3 }); });
+      if (flat) for (let i = 0; i < 14; i++) { const a = -Math.PI * (0.05 + (i / 13) * 0.9), d = ease("out", Math.min(1, (u - 0.14) / 0.4)), x = CX + Math.cos(a) * (290 + d * 230), y = gy + Math.sin(a) * (30 + d * 200); if (u < 1.1) shape(g, lump(x, y, 34 * (1 - u * 0.6), 30 * (1 - u * 0.6), i), { fill: "#ffffff", th, seed: i, b, w: 6 }); }
+      if (u > 0.75) saved(g, () => { const q = ease("back", Math.min(1, (u - 0.75) / 0.15)); g.translate(CX + 300, gy - 14); g.scale(1, q); marker(g, [[0, 0], [0, -190]], { color: th.ink!, w: 11, seed: 1, b }); shape(g, [[0, -190], [150, -160], [0, -120]], { fill: "#ffffff", th, seed: 2, b }); }); line(H * 0.12, 0.6); return;
+    }
+    if (p.gag === "trapdoor") {
+      const o = ramp(u, 0, 0.08), y = u < 0.35 ? 0 : 0.5 * 5200 * (u - 0.35) ** 2; if (o) { shape(g, [[CX - 240, gy - 20], [CX + 240, gy - 20], [CX + 290, gy + 64], [CX - 290, gy + 64]], { fill: th.ink!, th, seed: 3, b }); for (const e of [-1, 1]) shape(g, [[CX + e * 240, gy - 20], [CX + e * 290, gy + 64], [CX + e * 330, gy + 210], [CX + e * 270, gy + 120]], { fill: col(th, "brown"), th, seed: e + 6, b }); }
+      saved(g, () => { g.beginPath(); g.rect(0, -H, W, H + gy + 44); g.clip(); g.translate(CX, gy + 14 + y); fig(PERSON * 1.4, u > 0.05 ? "blank" : p.feel, u > 0.35 ? "arms-up" : p.pose); });
+      if (u > 0.95) saved(g, () => { const hat = ease("bounce", Math.min(1, (u - 0.95) / 0.45)); g.translate(CX + 20, lerp(-200, gy + 26, hat)); g.rotate((1 - hat) * 2); drawHeadwear(g, look, th, b); }); line(H * 0.12, 0.85); return;
+    }
+    const n = 9, gone = ramp(u, 0.28, 0.9); // stampede
+    saved(g, () => { g.translate(CX + gone * W * 0.95, gy - Math.sin(gone * Math.PI) * 60 - (gone > 0 ? 170 : 0)); if (gone > 0) g.rotate(-1.35 + Math.sin(t * 16) * 0.1); fig(PERSON * 1.3, u > -0.25 ? "shocked" : p.feel, gone > 0 ? "arms-up" : p.pose, "viewer"); });
+    if (u > -0.1) for (let i = 0; i < n; i++) { const r = rng("herd", i, c.seed), x = -260 - i * 150 + (u + 0.1) * r.range(1500, 1750), y = gy + r.range(-40, 130); if (x < W + 260) saved(g, () => { g.translate(x, y - Math.abs(Math.sin(t * 15 + i)) * 46); g.rotate(Math.sin(t * 15 + i) * 0.09); drawThing(g, p.prop, r.range(390, 560), { b, th, seed: i }); }); }
+    if (u > 1.5) saved(g, () => { const k = ease("out", ramp(u, 1.5, 0.35)); g.translate(W * 1.15 - k * W * 0.62, gy + 30); g.scale(-1, 1); drawThing(g, p.prop, 620, { b, th, seed: 77 }); }); line(H * 0.12, 0.7);
+  },
+  sounds: (c) => { const s = Math.min(c.cue(c.params.at), c.dur - 0.9); return ({ squash: [[-0.5, "slide", 0.8], [0.14, "thud", 1.2], [0.16, "boom", 0.9], [0.8, "ding", 0.6]], stamp: [[0, "thud", 1.2], [0.02, "boom", 0.8]], museum: [[0, "whoosh", 0.8], [0.7, "footsteps", 0.5]], trapdoor: [[0, "creak", 0.9], [0.35, "slide", 1], [1.35, "splat", 0.7]], stampede: [[-0.2, "drumroll", 0.9], [0.1, "honk", 0.9], [0.4, "squeak", 0.7], [0.7, "honk", 0.8], [1.5, "honk", 0.5]] } as Record<string, [number, string, number][]>)[c.params.gag]!.map(([d, id, gain]) => ({ at: Math.max(0, s + d), id, gain })); },
+});
+/** What is left of somebody: their hat, or one shoe. */
+const drawHeadwear = (g: G, look: Look, th: any, b: number) => { const hats: Record<string, string> = { crown: "crown" }; if (hats[look.hat] && (PROPS as readonly string[]).includes("crown")) drawThing(g, "crown", 170, { b, th, seed: 2 }); else { shape(g, [[-70, 0], [-66, -80], [-10, -86], [0, -44], [84, -30], [90, 0]], { fill: col(th, "brown"), th, seed: 2, b }); marker(g, [[-60, -60], [-14, -62]], { color: th.ink!, w: 6, seed: 3, b }); } };
 const title = scene({
   id: "title", summary: "Big handwriting: a chapter, a claim, or two flat words after a disaster. `crossOut` strikes a word at `crossAt` and writes `replace` above it.",
   schema: z.strictObject({ text: text(70), sub: optText(70), crossOut: optText(24), crossAt: optAt, replace: optText(24), figure: LookSchema.optional(), colour: one(COLOURS, "cream"), ...base }),
@@ -189,4 +231,4 @@ const face = scene({
   sounds: (c) => (c.params.feelAfter ? [{ at: c.cue(c.params.at, 0.6), id: "boing", gain: 0.6 }] : []),
 });
 void POSES;
-export const scenes = [stage, title, bio, map, timeline, escalate, chart, armies, document, versus, day, checklist, counter, face];
+export const scenes = [stage, ending, title, bio, map, timeline, escalate, chart, armies, document, versus, day, checklist, counter, face];

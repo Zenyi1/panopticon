@@ -2,7 +2,7 @@ import type { Narration } from "@pan/core";
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Shot } from "../engine/frames.ts";
+import { soundsOf, type Shot } from "../engine/frames.ts";
 import { clamp, hash, lerp } from "../engine/math.ts";
 import type { StyleDef } from "../engine/style.ts";
 import { addPan, buf, limit, lufs, reverb, SR, type Buf } from "./dsp.ts";
@@ -22,14 +22,14 @@ export const buildSoundtrack = async (style: StyleDef, shots: Shot[], narration:
   const spans = shots.map((s) => ({ start: s.start, end: s.end, mood: s.params.mood as string }));
   // moods cross-fade over about a second around each cut
   const mood = (name: string, t: number) => { let v = 0; for (const s of spans) if (s.mood === name) v += clamp((t - s.start) / 1 + 0.5) - clamp((t - s.end) / 1 + 0.5); return clamp(v); };
-  const music = style.music({ dur, seed, mood, shots: spans });
+  const music = style.music({ dur, seed, mood, shots: spans, hits: shots.flatMap((s) => soundsOf(shots, s).filter((e) => e.id === "sting" || e.id === "success" || e.id === "cannon").map((e) => s.start + e.at)).sort((a, b) => a - b) });
   const [mL, mR] = music;
   const ml = lufs(mL, mR); if (ml > -60) scale(10 ** ((-21 - ml) / 20), mL, mR);
 
   const fL = buf(dur), fR = buf(dur);
   for (const s of shots) {
     const tr = style.transitions[s.transition];
-    const events = [...(s.scene.sounds?.(s) ?? []), ...s.params.sounds.map((x: any) => ({ at: s.cue(x.at), id: x.sfx, gain: x.gain })), ...(tr?.sfx ? [{ at: -0.05, id: tr.sfx, gain: 0.7 }] : [])];
+    const events = [...soundsOf(shots, s), ...(tr?.sfx ? [{ at: -0.05, id: tr.sfx, gain: 0.7 }] : [])];
     events.slice(0, 220).forEach((e, i) => { if (Number.isFinite(e.at)) addPan(fL, fR, makeSfx(e.id, hash(seed, s.index, e.id, i) & 0xffffff), Math.max(0, s.start + e.at), (e.gain ?? 1) * 0.5, ((hash(e.id, i) % 100) / 100 - 0.5) * 0.5); });
   }
   reverb(fL, fR, 0.07, 0.6);

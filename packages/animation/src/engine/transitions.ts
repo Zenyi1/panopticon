@@ -49,4 +49,6 @@ export const wipe = (key: string | null, sec = 0.6, sfx?: string): T => ({ sec, 
   m.g.globalCompositeOperation = "source-in"; m.g.drawImage(next, 0, 0); g.drawImage(m.c, 0, 0);
   if (p > 0.9) { g.globalAlpha = (p - 0.9) * 10; g.drawImage(next, 0, 0); }
 } });
+/** A punch into the next picture: quick, loud, and no change of light. */
+export const slam = (sec = 0.2, sfx?: string): T => ({ sec, sfx, draw: ({ g, prev, next, p }) => { g.drawImage(prev, 0, 0); const e = ease("out", p), z = 1.5 - 0.5 * e; g.globalAlpha = Math.min(1, 0.35 + p * 2); g.translate(W / 2, H * 0.4); g.scale(z, z); g.drawImage(next, -W / 2, -H * 0.4); } });
 export const cut: T = { sec: 0, draw: ({ g, next }) => { g.drawImage(next, 0, 0); } };

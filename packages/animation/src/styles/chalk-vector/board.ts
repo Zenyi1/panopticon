@@ -2,11 +2,12 @@ import { z } from "zod";
 import { canvas, fit, font, H, saved, W, type G } from "../../engine/canvas.ts";
 import { layTex } from "../../engine/tex.ts";
 import { parseExpr, type Fn } from "../../engine/expr.ts";
-import { clamp, ease, lerp, mix, ramp, TAU, type P } from "../../engine/math.ts";
+import { gaps } from "../../engine/frames.ts";
+import { clamp, ease, lerp, mix, ramp, rng, TAU, type P } from "../../engine/math.ts";
 import { bounds, ellipse, morph, parseSvgPath, regular, sampleN, spline } from "../../engine/paths.ts";
 import { PROPS, propOf } from "../../engine/props.ts";
 import { at, easeOf, list, named, num, one, optAt, optNum, optText, reqNum, svgPath, text } from "../../engine/schema.ts";
-import type { SceneCtx, Sfx, SoundCtx, Theme } from "../../engine/style.ts";
+import type { DirectCtx, Directed, SceneCtx, Sfx, SoundCtx, Theme } from "../../engine/style.ts";
 import { applyView, AREA, arrow, B, chalk, colorOf, COLORS, disc, hand, ink, lengthOf, PAIR, setting, tex, texStr, U, viewAt, words, type Color } from "./draw.ts";
 
 export const fnStr = z.string().min(1).max(100).superRefine((s, c) => { try { parseExpr(s); } catch (e) { c.addIssue({ code: "custom", message: `is not usable: ${(e as Error).message}` }); } });
@@ -41,7 +42,7 @@ export const StepSchema = named("BoardStep", z.discriminatedUnion("do", [
   step("pulse", { target: who, dur }), step("spotlight", { target: who, dur: num(0, 30, 2) }), step("follow", { target: text(24), along: text(24), from: num(0, 1, 0), to: num(0, 1, 1), dur, ease: eased }),
   step("set-k", { target: text(24), to: reqNum(-100, 100), dur, ease: eased }), step("rewrite", { target: text(24), tex: texStr(), dur }), step("camera", { x: num(-8, 8, 0), y: num(-10, 8, 0), zoom: num(0.3, 8, 1), dur: num(0, 20, 1.4), ease: eased }),
 ]));
-export const boardSchema = { objects: list(ObjectSchema, 40, 1), steps: list(StepSchema, 40), board: one(["plain", "grid", "dots"], "plain"), fit: one(["auto", "none"], "auto") };
+export const boardSchema = { objects: list(ObjectSchema, 40, 1), steps: list(StepSchema, 40), board: one(["plain", "grid", "dots"], "plain"), fit: one(["auto", "none"], "auto"), focus: z.strictObject({ x: num(-8, 8, 0), y: num(-10, 8, 0), zoom: num(1, 5, 1.6) }).optional() };
 const Board = z.object(boardSchema);
 export type BoardParams = z.output<typeof Board>;
 
@@ -67,11 +68,11 @@ const outline = (o: Obj): P[][] => {
 };
 const middle = (o: Obj): P => { switch (o.type) { case "dot": case "math": case "text": case "counter": return B(o.at); case "regular": case "circle": case "rect": case "arc": case "path": case "prop": case "dots": return B(o.center); case "line": case "brace": return B([(o.from[0] + o.to[0]) / 2, (o.from[1] + o.to[1]) / 2]); case "graph": case "axes": return B(o.origin); case "polygon": { const b = bounds([o.points.map(B)]); return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]; } } };
 
-export const startOf = (p: BoardParams, i: number, dur: number, cue: (a: any) => number) => { const o = p.objects[i]!; return o.draw === undefined ? Math.min(dur * 0.6, i * 0.22) : cue(o.draw); };
+export const startOf = (p: BoardParams, i: number, dur: number, cue: (a: any) => number) => { const o = p.objects[i]!; const cut = cue("@0"); return o.draw === undefined ? cut < -0.01 && !(p as any).fresh?.includes("objects") ? cut + i * 0.02 : Math.min(dur * 0.6, i * 0.22) : cue(o.draw); };
 /** Everything a script did to one object by time t. */
 const stateAt = (p: BoardParams, i: number, t: number, cue: (a: any) => number, th: Theme) => {
   const o = p.objects[i]!, st = { dx: 0, dy: 0, rot: 0, scale: 1, alpha: 1, erase: 0, pulse: 0, dim: 0, color: ink(th, o.color), fill: "fill" in o && o.fill !== "none" ? ink(th, o.fill) : "", fillA: "fill" in o && o.fill !== "none" ? 1 : 0, k: o.type === "graph" ? o.k : 1, into: null as Obj | null, m: 0, along: null as { id: string; u: number } | null, tex: null as { from: string; to: string; p: number } | null };
-  const id = o.id, hit = (w: string | string[]) => id !== undefined && (Array.isArray(w) ? w.includes(id) : w === id), c = middle(o);
+  const id = o.id, hit = (w: string | string[]) => w === `#${i}` || id !== undefined && (Array.isArray(w) ? w.includes(id) : w === id), c = middle(o);
   let cur = o.type === "math" ? o.tex : "";
   for (const { s, a } of p.steps.map((a: any) => ({ a, s: cue(a.at) })).sort((x, y) => x.s - y.s)) {
     if (t < s) break;
@@ -98,8 +99,9 @@ const stateAt = (p: BoardParams, i: number, t: number, cue: (a: any) => number, 
 type Ctx = SceneCtx<BoardParams & Record<string, unknown>>;
 /** The camera of a board: it frames the whole drawing by itself, and camera steps move it from there. */
 const cameraOf = (c: Ctx) => {
-  const p = c.params, cue = (a: any) => c.cue(a), auto = viewAt(c, (q) => drawObjects(q, 1), AREA, c.t), v = p.fit === "none" ? { ...auto, s: 1, x: B([0, 0])[0], y: B([0, 0])[1] } : { ...auto }; let moved = 0;
-  for (const { s, a } of p.steps.filter((x) => x.do === "camera").map((a: any) => ({ a, s: cue(a.at) })).sort((x, y) => x.s - y.s)) { if (c.t < s) break; const e = ease(a.ease, ramp(c.t, s, a.dur)), [fx, fy] = B([a.x, a.y]); v.s = Math.exp(lerp(Math.log(v.s), Math.log(Math.max(1, v.s * 0.8) * a.zoom), e)); v.x = lerp(v.x, fx, e); v.y = lerp(v.y, fy, e); moved = Math.max(moved, e); }
+  const p = c.params, cue = (a: any) => c.cue(a), auto = viewAt(c, (q) => drawObjects(q, 1), AREA, c.t), v = p.fit === "none" ? { ...auto, s: 1, x: B([0, 0])[0], y: B([0, 0])[1] } : { ...auto }; let moved = 0; if (p.focus) { const [fx, fy] = B([p.focus.x, p.focus.y]); v.s *= p.focus.zoom * (1 + Math.min(0.1, c.t * 0.03)); v.x = fx; v.y = fy; moved = 1; }
+  for (const { s, a } of p.steps.filter((x) => x.do === "camera").map((a: any) => ({ a, s: cue(a.at) })).sort((x, y) => x.s - y.s)) { if (c.t < s) break; const e = ease(a.ease, ramp(c.t, s, a.dur)), [fx, fy] = B([a.x, a.y]);
+    if (a.auto !== undefined) { const on = a.auto >= 0 ? middle(p.objects[a.auto]!) : null, st = on && stateAt(p, a.auto, c.t, cue, c.theme); v.s = Math.exp(lerp(Math.log(v.s), Math.log(auto.s * a.zoom), e)); v.x = lerp(v.x, on ? on[0] + st!.dx : auto.x, e); v.y = lerp(v.y, on ? on[1] + st!.dy : auto.y, e); moved = Math.max(moved, e); continue; } v.s = Math.exp(lerp(Math.log(v.s), Math.log(Math.max(1, v.s * 0.8) * a.zoom), e)); v.x = lerp(v.x, fx, e); v.y = lerp(v.y, fy, e); moved = Math.max(moved, e); }
   // however a script moves the camera, the drawing stays above the captions: no zooming out to a speck, no panning into empty board
   if (moved > 0 && v.box) { const b = v.box, w = b.x1 - b.x0, h = b.y1 - b.y0, aw = AREA.x1 - AREA.x0, ah = AREA.y1 - AREA.y0; v.s = Math.max(v.s, lerp(v.s, Math.min(aw / w, ah / h) * 0.7, moved)); const hold = (f: number, lo: number, hi: number, half: number) => { const a = Math.min(lo + half, hi - half), z = Math.max(lo + half, hi - half); return lerp(f, clamp(f, a, z), moved); }; v.x = hold(v.x, b.x0, b.x1, aw / v.s / 2); v.y = hold(v.y, b.y0, b.y1, ah / v.s / 2); }
   return v;
@@ -154,6 +156,25 @@ const objectsPass = (c: Ctx, lw: number, writing: boolean) => {
 export const boardSounds = (c: SoundCtx<BoardParams & Record<string, unknown>>): Sfx[] => {
   const p = c.params, cue = (a: any) => c.cue(a);
   return [...p.objects.flatMap((o, i): Sfx[] => (o.how === "hidden" && o.draw === undefined ? [] : [{ at: startOf(p, i, c.dur, cue), id: o.how === "pop" || o.type === "dots" ? "pop" : o.type === "counter" ? "counter" : "chalk", gain: 0.7 }])), ...p.steps.map((s) => ({ at: cue(s.at), id: ({ move: "slide", morph: "slide", rotate: "slide", pulse: "ding", rewrite: "chalk", spotlight: "tap", erase: "whoosh" } as Record<string, string>)[s.do] ?? "tap", gain: 0.6 }))].slice(0, 40);
+};
+/** Keeps a board alive between the steps a script gives it: in on the newest thing, a light on it, back out to the whole. */
+export const directBoard = (c: DirectCtx<any>): Directed[] => {
+  const p = c.params, cue = (a: any) => c.cue(a), r = rng("board", c.seed, c.index); if (p.still) return [{ t: 0, params: p }];
+  const extent = (o: any) => { const b = bounds(outline(o)); return isText(o) ? 3 * U : Number.isFinite(b.x0) ? Math.max(b.x1 - b.x0, b.y1 - b.y0) : 3 * U; };
+  const starts = p.objects.map((o: any, i: number) => (o.how === "hidden" ? 1e9 : startOf(p, i, c.dur, cue))) as number[], own = p.steps.filter((s: any) => s.do === "camera").map((s: any) => cue(s.at)), ends = starts.map((s, i) => s + (p.objects[i].type === "counter" ? p.objects[i].run : 0)), ev = [...ends.filter((_, i) => extent(p.objects[i]) > 2.4 * U), /* a small mark is not news on its own */ ...p.steps.map((s: any) => cue(s.at))].filter((t) => t < c.dur);
+  const extra: any[] = []; let near = false, turn = c.seed % 3, seen = -1;
+  const pick = (t: number) => { const ok = starts.map((s, i) => ({ s, i, o: p.objects[i] })).filter((q) => q.s < t - 0.2 && q.o.type !== "axes" && !p.steps.some((s: any) => ["fade", "erase"].includes(s.do) && cue(s.at) < t + 1 && (s.target === q.o.id || s.target.includes?.(q.o.id)))).sort((a, b) => b.s - a.s || b.i - a.i); return (ok.find((q) => q.i !== seen) ?? ok[0])?.i ?? -1; };
+  const list = gaps(ev, c.dur, c.words, 1.9); if (c.last && c.dur > 2.5) { const t = c.dur - 1.3; while (list.length && list[list.length - 1]! > t - 0.9) list.pop(); list.push(t); }
+  list.forEach((t, k) => {
+    const end = c.last && k === list.length - 1, text = end ? p.objects.findLastIndex((o: any, i: number) => (o.type === "math" || o.type === "counter") && starts[i]! < t) : -1, i = text >= 0 ? text : pick(t), at = c.abs(t), free = !own.length && !p.focus; if (i < 0) return;
+    if (free && near && !end) { extra.push({ at, do: "camera", auto: -1, x: 0, y: 0, zoom: 1, dur: 0.45, ease: "smooth" }); near = false; return; }
+    seen = i; const o = p.objects[i], big = extent(o) > 5.2 * U;
+    // writing elsewhere on the board must not be pushed out of the picture: then it is a light, not a zoom
+    const wrote = p.objects.some((x: any, j: number) => j !== i && starts[j]! < t + 1.5 && (isText(x) || x.label)); const many = starts.filter((s) => s < t).length > 2;
+    if (free && !wrote && (end || turn++ % 3 !== 1 || !many)) { extra.push({ at, do: "camera", auto: i, x: 0, y: 0, zoom: big ? 1.17 : end ? 1.35 : 1.32 + r() * 0.16, dur: 0.4, ease: "smooth" }); near = true; } else if (many) extra.push({ at, do: "spotlight", target: `#${i}`, dur: 1.5 });
+    extra.push({ at, do: "pulse", target: `#${i}`, dur: 0.7 });
+  });
+  return [{ t: 0, params: { ...p, steps: [...p.steps, ...extra] } }];
 };
 /** Ids that steps point at must exist. */
 export const checkIds = (v: BoardParams, c: z.RefinementCtx) => {

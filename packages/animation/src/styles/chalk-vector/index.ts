@@ -1,6 +1,6 @@
 import { addPan, buf, mallet, midi, pad, pluck, reverb, thump, noiseHit, filter } from "../../audio/dsp.ts";
 import { noise, rng } from "../../engine/math.ts";
-import { cut, fade, push, whip, wipe } from "../../engine/transitions.ts";
+import { cut, fade, push, whip, wipe, slam } from "../../engine/transitions.ts";
 import type { MusicCtx, StyleDef } from "../../engine/style.ts";
 import { toothOverlay } from "./draw.ts";
 import { MOODS, scenes } from "./scenes.ts";
@@ -31,6 +31,9 @@ export const chalkVector: StyleDef = {
   themeHelp: "board, chalk, yellow, coral, blue, green, pink",
   guide: `## Directing this style
 - The picture does the proving. One idea per shot, and something must be changing while it is explained: never talk over a finished diagram.
+- Every 1.5 to 2 seconds something new must be drawn, moved, recoloured, measured or looked at more closely. Put each on a quoted word. Quiet stretches get a push-in and a light on the newest object for you; \`still: true\` turns that off.
+- A sentence over 4 seconds wants a second picture: \`shots\` in \`stage\`, each starting on a quoted word. \`focus: { x, y, zoom }\` is a close-up of a point on the same board; \`objects\` and \`steps\` replace the drawing; what you leave out carries on, already drawn.
+- End on \`ending\`: the tempting wrong answer scratched out and the true one slammed in. \`result\` must be exactly what was shown to be true.
 - Use \`stage\` for your own diagrams (most shots). The other templates each demonstrate one kind of thing well; use each at most twice and do not open every episode with \`question\`.
 - Continuity makes a proof feel like one evolving drawing: repeat an object with the same place, size and colour at the start of the next shot (\`dur: 0\` makes it already there), then change it.
 - Colour carries meaning. Give a quantity one colour and use it for the shape, its label and its symbol in the equation (\\color{yellow}{a}).
@@ -44,9 +47,9 @@ export const chalkVector: StyleDef = {
 - The strip below the captions looks after itself: margin sketches and results already found. Finished equation lines climb the board, and \`equation\` keeps the previous shot's picture above it.
 - No shot should be one lone still shape: build it, label it, cut it, or compare it.
 - Moods drive the music: curious, building (rhythm grows), aha (opens up; save it for the moment it clicks), puzzled, calm, silence.`,
-  scenes, moods: MOODS, music, overlay: toothOverlay,
+  scenes, moods: MOODS, music, punch: 1.1, overlay: toothOverlay,
   captions: { font: "BricX", size: 76, color: (t) => t.chalk!, active: (t) => t.board!, edge: (t) => t.board!, box: (t) => t.yellow! },
-  transitions: { cut, wipe: wipe("chalk", 0.6, "whoosh"), fade: fade(0.35), push: push(0.45, "whoosh"), whip: whip(0.28) },
+  transitions: { cut, wipe: wipe("chalk", 0.4, "whoosh"), fade: fade(0.3), push: push(0.3, "whoosh"), whip: whip(0.24), smash: slam(0.18, "thud") },
   defaultTransitions: ["cut", "wipe", "cut", "fade", "push"],
   thumbnail: [["question", 0.8], ["tiles", 0.6], ["circle-lab", 0.6], ["stage", 0.8]],
 };

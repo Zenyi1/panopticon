@@ -1,6 +1,6 @@
 import { addPan, buf, filter, midi, noiseHit, pad, pluck, reed, reverb, thump, tuba } from "../../audio/dsp.ts";
 import { noise, rng } from "../../engine/math.ts";
-import { cut, fade, iris, pageDrop, push, whip } from "../../engine/transitions.ts";
+import { cut, fade, iris, pageDrop, push, slam, whip } from "../../engine/transitions.ts";
 import type { MusicCtx, StyleDef } from "../../engine/style.ts";
 import { paper } from "./pen.ts";
 import { MOODS, scenes } from "./scenes.ts";
@@ -29,7 +29,9 @@ export const stickDeadpan: StyleDef = {
   themeHelp: "paper, ink, red, blue, green, yellow, orange, brown, grey, pink, cream",
   guide: `## Directing this style
 - The narration stays calm; the pictures betray it. Show the consequence the sentence leaves out, one beat late.
-- Timing is the joke. Things snap into place on the exact word (cue by quoting it), then nothing moves. Leave half a second of stillness after a punchline, or use \`holdSeconds\`.
+- Timing is the joke. Things snap into place on the exact word (cue by quoting it). Keep a joke coming every 1.5 to 2 seconds: a sentence over 3 seconds wants two or three pictures, with \`shots\` in \`stage\` starting on quoted words (the claim, the reality, the face of whoever is responsible).
+- In \`shots\`, \`frame: close\` with \`on: id\` is a reaction; \`smash\` is a correction; \`whip\` is meanwhile. Quiet stretches are covered for you with cutaways and passers-by; \`still: true\` turns that off for one deadpan hold, once per episode.
+- End on \`ending\`: a visual punchline that pays off something shown earlier, with a dry \`line\`.
 - Build most shots from \`stage\` with a new set and arrangement each time. Use each other template once or twice at most.
 - Give every person a fixed Look (hat, wear, colour, hair, fuzz) and repeat it exactly in every shot.
 - Labels with arrows are for dry facts and corrections. Keep them under six words; three on screen is plenty.
@@ -42,7 +44,7 @@ export const stickDeadpan: StyleDef = {
 - \`transition\`: cut nearly always.`,
   scenes, moods: MOODS, music, overlay: paper,
   captions: { font: "MaliB", size: 80, color: (t) => t.ink!, active: (t) => t.ink!, edge: (t) => t.paper!, box: (t) => t.yellow!, wobble: 0.02 },
-  transitions: { cut, whip: whip(0.24), push: push(0.35, "slide"), page: pageDrop("paper", 0.45, "paper"), fade: fade(0.35), iris: iris("ink", 0.8) },
+  transitions: { cut, whip: whip(0.22), push: push(0.28, "slide"), page: pageDrop("paper", 0.35, "paper"), fade: fade(0.3), iris: iris("ink", 0.6), smash: slam(0.18, "thud") },
   defaultTransitions: ["cut", "cut", "cut", "whip", "cut", "page"],
   thumbnail: [["face", 0.85], ["bio", 0.7], ["versus", 0.6], ["armies", 0.3], ["stage", 0.7]],
 };

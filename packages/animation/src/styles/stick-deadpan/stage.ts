@@ -1,14 +1,15 @@
 import { z } from "zod";
-import { actAt, actionTimes, camAt, cameraParams, checkStage, FEELS, itemBase, keepReadable, lens, MARGIN, project, type ItemState, type Readable } from "../../engine/acting.ts";
-import { canvas, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
-import { ease, hash, ramp, rng, type P } from "../../engine/math.ts";
+import { framing, type Directions } from "../../engine/direct.ts";
+import { actAt, actionTimes, cameraParams, checkStage, FEELS, itemBase, keepReadable, lens, MARGIN, project, type ItemState, type Readable } from "../../engine/acting.ts";
+import { canvas, fit, font, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
+import { clamp, ease, hash, ramp, rng, type P } from "../../engine/math.ts";
 import { ellipse, parseSvgPath, spline } from "../../engine/paths.ts";
 import { PROPS, propOf } from "../../engine/props.ts";
 import { POSES } from "../../engine/rig.ts";
 import { at, flag, list, named, num, one, optAt, optNum, optText, svgPath, text } from "../../engine/schema.ts";
 import type { SceneCtx, Sfx, SoundCtx, Theme } from "../../engine/style.ts";
 import { drawFigure, drawThing, figureLook, mini, seedOf } from "./figure.ts";
-import { arrow, bubble, col, COLOURS, lump, marker, shape, step, wob, write } from "./pen.ts";
+import { arrow, bubble, bubbleBox, col, COLOURS, lump, marker, shape, step, wob, write } from "./pen.ts";
 
 /** Sets: sky colour, ground colour, then things standing about: [prop, x %, height in people, 0 far .. 1 near]. */
 type Thing = [string, number, number, number];
@@ -50,22 +51,57 @@ const Prop = named("Prop", z.strictObject({ prop: one(PROPS), label: optText(40)
 const Sketch = named("Sketch", z.strictObject({ strokes: list(z.strictObject({ d: svgPath, fill: one(COLOURS, "none"), line: one(COLOURS, "black"), width: num(1, 20, 7) }), 14, 1), size: num(3, 160, 40), ...itemBase(62) }));
 const Label = named("Label", z.strictObject({ text: text(60), at: at.default(0), until: optAt, x: num(6, 92, 50), y: num(6, 62, 14), size: num(2, 9, 4), to: optText(24), toX: optNum(-10, 110), toY: optNum(0, 100), colour: one(COLOURS, "black"), crossOutAt: optAt }));
 export const stageSchema = { setting: one(SETTINGS, "blank"), actors: list(Actor, 10), props: list(Prop, 14), sketches: list(Sketch, 8), labels: list(Label, 8), ...cameraParams };
-const Stage = z.object(stageSchema); type SP = z.output<typeof Stage>; type Any = SP["actors"][number] | SP["props"][number] | SP["sketches"][number];
+const Stage = z.object(stageSchema); export interface Stir { at: string; kind: (typeof STIRS)[number]; side: number }
+type SP = z.output<typeof Stage> & Directions & { stirs?: Stir[]; turned?: boolean }; type Any = SP["actors"][number] | SP["props"][number] | SP["sketches"][number];
 
-const hOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === "crowd" ? 0.42 : it.body === "tall" ? 1.18 : it.body === "tiny" ? 0.7 : 1) * PERSON : "prop" in it ? propOf(it.prop).size * PERSON : (it.size / 100) * W) * s.scale;
+export const hOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === "crowd" ? 0.42 : it.body === "tall" ? 1.18 : it.body === "tiny" ? 0.7 : 1) * PERSON : "prop" in it ? propOf(it.prop).size * PERSON : (it.size / 100) * W) * s.scale;
 const depth = { back: 0.88, mid: 1, front: 1.15 };
 /** Where everything stands at a moment, and a camera that keeps lettering whole. */
-const blocking = (c: SceneCtx<SP & Record<string, unknown>>, t: number) => {
+export const blocking = (c: SceneCtx<SP & Record<string, unknown>>, t: number) => {
   const p = c.params, cue = (a: any) => c.cue(a), items: Any[] = [...p.sketches, ...p.props, ...p.actors];
   const st = items.map((it, i) => actAt({ ...it, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "standing" in it ? it.standing : 0 }, step(t) + 0.04, cue, hash(c.seed, i)));
   const find = (id: string) => { const i = items.findIndex((x) => x.id === id); return i < 0 ? null : st[i]!; }, readable: Readable[] = [], actors: Readable[] = [];
   items.forEach((it, i) => { const q = st[i]!, h = hOf(it, q), base = { x: X(q.x), depth: depth[it.layer], alpha: q.alpha * (1 - q.clip) }; if ("prop" in it && it.label) { const z = Math.min(60, h * 0.24); readable.push({ ...base, y: Y(q.y) - h * (it.prop === "sign" ? 0.72 : 0.48), w: Math.min(Math.max(120, h * 0.86), it.label.length * z * 0.58), h: z * 1.3, name: `the label "${it.label}" on ${it.prop}` }); } else if ("kind" in it && it.kind === "figure") actors.push({ ...base, y: Y(q.y) - h / 2, w: h * 0.34, h, name: `figure "${it.id ?? it.name ?? i + 1}"` }); });
-  return { items, st, find, readable, actors, cam: keepReadable(camAt(p.camera, p.drift ?? "none", t, c.dur, cue, c.seed, find), readable) };
+  if (p.shaken && p.onItem !== undefined && st[p.onItem]) st[p.onItem]!.x += Math.sin(t * 40) * 0.4;
+  if (p.turned && p.onItem !== undefined && st[p.onItem]) { st[p.onItem]!.dir = "viewer"; st[p.onItem]!.say = null; }
+  const { cam, near } = framing(c as any, items, st, t, find, { frame: p.frame, height: hOf as any, letters: p.labels, drift: "in" });
+  return { items, st, find, readable, actors, cam: near ? cam : keepReadable(cam, readable) };
 };
-export const checkStick = (c: SceneCtx<SP & Record<string, unknown>>): string[] => checkStage((t) => blocking(c, t), c.dur);
+interface Box { x0: number; x1: number; y0: number; y1: number }
+const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+const crosses = (a: P, b: P, q: Box) => { let n = 0; for (let i = 1; i < 12; i++) { const x = a[0] + ((b[0] - a[0]) * i) / 12, y = a[1] + ((b[1] - a[1]) * i) / 12; if (x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1) n++; } return n / 11; };
+const tail = (x: number, y: number, w: number, h: number, tip: P): P => (Math.abs(tip[0] - x) > w / 2 + 40 ? [x + Math.sign(tip[0] - x) * (w / 2 + 18), y] : [x, y + Math.sign(tip[1] - y) * (h / 2 + 12)]);
+/** Labels keep the place they were given unless it is taken: by a speech bubble, a face, another label or another label's arrow. Then they move to the nearest free one. */
+const layLabels = (c: SceneCtx<SP & Record<string, unknown>>) => c.memo(`labels${c.params.frame ?? ""}${c.params.onItem ?? ""}${c.params.spot ?? ""}:${c.cue("@0").toFixed(2)}`, () => {
+  const { g, params: p } = c, L = p.labels.map((l, i) => ({ l, i, s: c.cue(l.at), e: l.until === undefined ? c.dur + 9 : c.cue(l.until) })), placed: { x: number; y: number; box: Box; tip: P | null; a: P | null; s: number; e: number; crowded: number }[] = [];
+  const says: { box: Box; s: number; e: number }[] = []; const end = blocking(c, c.dur); end.items.forEach((it, i) => it.actions.forEach((a: any) => { if (a.do !== "say") return; const s = c.cue(a.at), v = blocking(c, clamp(s + 0.3, 0, c.dur)), q = v.st[i]!, [bx, by] = project(v.cam, 1, X(q.x) + q.flip * 20, Y(q.y) - hOf(it, q)); says.push({ box: bubbleBox(g, a.text, [clamp(bx, 120, W - 160), Math.max(330, by)]), s, e: s + a.dur }); }));
+  for (const { l, s, e } of L) {
+    const v = blocking(c, clamp(s + 0.4, 0, c.dur)), x = X(l.x), y = Y(l.y), f = fit(g, "MaliB", l.text, Math.min(x - 40, W - 70 - x) * 2, Y(l.size) * 1.12 * 3 + 2, Y(l.size), 22, 1.12); g.font = font("MaliB", f.size); const w = Math.max(...f.lines.map((q) => g.measureText(q).width)), h = f.lines.length * f.lh, with_ = <T extends { s: number; e: number }>(a: T[]) => a.filter((q) => q.s < e && q.e > s);
+    const wi = l.to ? v.items.findIndex((q) => q.id === l.to) : -1, who = v.st[wi], tip: P | null = who ? project(v.cam, depth[v.items[wi]!.layer], X(who.x), Y(who.y) - hOf(v.items[wi]!, who) * 0.62) : l.toX !== undefined || l.toY !== undefined ? project(v.cam, 1, X(l.toX ?? l.x), Y(l.toY ?? l.y)) : null;
+    const faces = v.items.flatMap((it, k): Box[] => { const q = v.st[k]!; if (!("kind" in it) || it.kind !== "figure" || q.alpha < 0.5) return []; const hh = hOf(it, q), [cx, cy] = project(v.cam, depth[it.layer], X(q.x), Y(q.y) - hh * 0.84), [, top] = project(v.cam, depth[it.layer], X(q.x), Y(q.y) - hh), r = Math.max(30, cy - top); return [{ x0: cx - r, x1: cx + r, y0: cy - r, y1: cy + r }]; });
+    const cost = (X0: number, Y0: number) => { const box = { x0: X0 - w / 2 - 14, x1: X0 + w / 2 + 14, y0: Y0 - h / 2 - 6, y1: Y0 + h / 2 + 6 }, area = (w + 28) * (h + 12), a = tip ? tail(X0, Y0, w, h, tip) : null; let hit = 0; for (const q of with_(says)) hit += overlap(box, q.box) / area + (a && tip ? crosses(a, tip, q.box) * 0.4 : 0); for (const q of with_(placed)) hit += overlap(box, q.box) / area + (q.a && q.tip ? crosses(q.a, q.tip, box) : 0) + (a && tip ? crosses(a, tip, q.box) : 0); for (const q of faces) hit += (overlap(box, q) / area) * 0.9; return { hit, box, a }; };
+    let best = { k: Infinity, x, y, ...cost(x, y) }; if (best.hit < 0.04) best.k = 0;
+    if (best.k) for (const dy of [0, -5, 5, -10, 10, -16, 16, -24, 24, -34, 34]) for (const dx of [0, -8, 8, -17, 17, -28, 28, -40, 40]) { const nx = clamp(x + X(dx), w / 2 + 50, W - 90 - w / 2), ny = clamp(y + Y(dy), h / 2 + 90, Y(62) - h / 2), q = cost(nx, ny), k = q.hit * 30 + Math.hypot(nx - x, ny - y) / 400; if (k < best.k) best = { k, x: nx, y: ny, ...q }; }
+    placed.push({ x: best.x, y: best.y, box: best.box, tip, a: best.a, s, e, crowded: best.hit });
+  }
+  return placed;
+});
+export const checkStick = (c: SceneCtx<SP & Record<string, unknown>>): string[] => [...checkStage((t) => blocking(c, t), c.dur), ...layLabels(c).flatMap((q, i) => (q.crowded > 0.22 ? [`the label "${c.params.labels[i]!.text}" has no free place: it collides with a speech bubble, a face, another label or an arrow; move it, shorten it, or give it a later at or an until`] : []))];
+export const STIRS = ["passer", "goose", "plop", "birds", "roll"] as const;
+/** Somebody else's business, going on behind the history. */
+const drawStir = (c: SceneCtx<any>, k: Stir, u: number) => {
+  const { g, theme: th, seed } = c, b = wob(c.t), d = k.side, r = rng("stir", seed, k.at), q = step(u), across = (sec: number) => (d > 0 ? -0.12 + (q / sec) * 1.24 : 1.12 - (q / sec) * 1.24) * W; if (u < 0 || u > 2.6) return;
+  if (k.kind === "passer") mini(g, across(1.5), GY + 46, 330, { color: col(th, r.pick(["red", "blue", "orange", "green"])), t: q * 3, seed: seed % 90, th });
+  else if (k.kind === "goose") for (let i = 0; i < 3; i++) saved(g, () => { g.translate(across(1.9) - d * i * 130, GY + 60 - Math.abs(Math.sin(q * 12 + i)) * 26); g.scale(d, 1); drawThing(g, r() > 0.5 ? "goose" : "chicken", 150, { b, th, seed: i }); });
+  else if (k.kind === "plop") { const n = r.pick(["bucket", "crate", "barrel", "goose", "cat"]), y = u < 0.3 ? (u / 0.3) ** 2 : 1 - Math.abs(Math.sin(Math.min(1, (u - 0.3) / 0.5) * Math.PI)) * 0.12; saved(g, () => { g.translate(W * (d > 0 ? 0.13 : 0.83), -200 + (GY + 270) * y); g.rotate(u < 0.8 ? d * 0.2 : d * 0.07); drawThing(g, n, 190, { b, th, seed: 4 }); }); }
+  else if (k.kind === "roll") saved(g, () => { g.translate(across(1.6), GY + 30); g.rotate(d * q * 7); g.translate(0, 75); drawThing(g, "barrel", 150, { b, th, seed: 3 }); });
+  else for (let i = 0; i < 6; i++) { const x = across(1.7) - d * i * 74, y = H * 0.15 + (i % 3) * 52 + Math.sin(q * 5 + i) * 18, f = Math.sin(q * 20 + i) * 26; marker(g, [[x - 36, y - f], [x, y], [x + 36, y - f]], { color: th.ink!, w: 8, seed: i, b }); }
+};
+const stirSfx = { passer: "footsteps", goose: "honk", plop: "thud", birds: "squeak", roll: "slide" } as const;
 export const drawStage = (c: SceneCtx<SP & Record<string, unknown>>) => {
   const { g, params: p, theme: th, seed } = c, t = c.t, tt = step(t), b = wob(t), { items, st, find, cam } = blocking(c, t);
   setting(c, p.setting, (q) => lens(q, cam, 0.75, t, seed));
+  for (const k of p.stirs ?? []) drawStir(c, k, t - c.cue(k.at));
   const L = { back: 0, mid: 1, front: 2 }, order = items.map((_, i) => i).sort((a, q) => L[items[a]!.layer] - L[items[q]!.layer] || st[a]!.y - st[q]!.y);
   for (const i of order) {
     const it = items[i]!, s = st[i]!, h = hOf(it, s); if (s.alpha <= 0.02) continue;
@@ -79,10 +115,13 @@ export const drawStage = (c: SceneCtx<SP & Record<string, unknown>>) => {
     });
   }
   for (const i of order) { const s = st[i]!; if (!s.say) continue; const [bx, by] = project(cam, 1, X(s.x) + s.flip * 20, Y(s.y) - hOf(items[i]!, s)); bubble(g, s.say.text, [Math.min(W - 160, Math.max(120, bx)), Math.max(330, by)], s.say.p > 0 ? 1 : 0, th, b, i); }
+  const laid = p.labels.length ? layLabels(c) : [];
   p.labels.forEach((l, i) => {
-    const s = c.cue(l.at), e = l.until === undefined ? c.dur + 9 : c.cue(l.until); if (t < s || t > e) return; const sz = Y(l.size), who = l.to ? find(l.to) : null, x = X(l.x), y = Y(l.y);
-    const tip: P | null = who ? [X(who.x), Y(who.y) - hOf(items.find((q) => q.id === l.to)!, who) * 0.62] : l.toX !== undefined || l.toY !== undefined ? [X(l.toX ?? l.x), Y(l.toY ?? l.y)] : null, m = write(g, l.text, x, y, { size: sz, max: Math.min(x - 40, W - 70 - x) * 2, lines: 3, color: col(th, l.colour), th, p: ramp(t, s, Math.min(0.5, l.text.length * 0.03)) });
-    if (tip) { const side = Math.abs(tip[0] - x) > m.w / 2 + 40, a: P = side ? [x + Math.sign(tip[0] - x) * (m.w / 2 + 18), y] : [x, y + Math.sign(tip[1] - y) * (m.h / 2 + 12)], d = Math.hypot(tip[0] - a[0], tip[1] - a[1]) || 1, stop = Math.max(0.3, 1 - 60 / d); arrow(g, a, [a[0] + (tip[0] - a[0]) * stop, a[1] + (tip[1] - a[1]) * stop], { color: col(th, l.colour), w: 7, seed: i, b, p: ramp(t, s + 0.3, 0.25), bend: (tip[0] > x ? 1 : -1) * 0.14 }); }
+    const s = c.cue(l.at), e = l.until === undefined ? c.dur + 9 : c.cue(l.until); if (t < s || t > e) return; const sz = Y(l.size), wi = l.to ? items.findIndex((q) => q.id === l.to) : -1, who = st[wi], { x, y } = laid[i]!, room = Math.min(X(l.x) - 40, W - 70 - X(l.x)) * 2;
+    const tip: P | null = who ? project(cam, depth[items[wi]!.layer], X(who.x), Y(who.y) - hOf(items[wi]!, who) * 0.62) : l.toX !== undefined || l.toY !== undefined ? project(cam, 1, X(l.toX ?? l.x), Y(l.toY ?? l.y)) : null, m = write(g, l.text, x, y, { size: sz, max: room, lines: 3, color: col(th, l.colour), th, p: ramp(t, s, Math.min(0.5, l.text.length * 0.03)) });
+    if (tip && tip[0] > 0 && tip[0] < W && tip[1] > 0 && tip[1] < H * 0.66) { const a = tail(x, y, m.w, m.h, tip), d = Math.hypot(tip[0] - a[0], tip[1] - a[1]) || 1, ux = (tip[0] - a[0]) / d, uy = (tip[1] - a[1]) / d; let stop = Math.max(0.3, 1 - 60 / d);
+      // an arrow points at a person, not through their face
+      for (const [k, it] of items.entries()) { const q = st[k]!; if (!("kind" in it) || it.kind !== "figure" || q.alpha < 0.5) continue; const hh = hOf(it, q), z = depth[it.layer], [fx, fy] = project(cam, z, X(q.x), Y(q.y) - hh * 0.84), [, top] = project(cam, z, X(q.x), Y(q.y) - hh), r = (fy - top) * 1.05 + 10, along = (fx - a[0]) * ux + (fy - a[1]) * uy, off = Math.abs((fx - a[0]) * uy - (fy - a[1]) * ux); if (along > 0 && off < r) { const s0 = (along - Math.sqrt(r * r - off * off)) / d; stop = Math.min(stop, s0); } } if (stop * d > 46) arrow(g, a, [a[0] + (tip[0] - a[0]) * stop, a[1] + (tip[1] - a[1]) * stop], { color: col(th, l.colour), w: 7, seed: i, b, p: ramp(t, s + 0.3, 0.25), bend: (tip[0] > x ? 1 : -1) * 0.14 }); }
     if (l.crossOutAt !== undefined) marker(g, [[x - m.w / 2 - 14, y + 8], [x + m.w / 2 + 14, y - 8]], { color: col(th, "red"), w: 12, seed: i, p: ramp(t, c.cue(l.crossOutAt), 0.2) });
   });
 };
@@ -92,6 +131,7 @@ export const stageSounds = (c: SoundCtx<SP & Record<string, unknown>>): Sfx[] =>
     const id = ({ appear: a.how === "drop" ? "thud" : a.how === "pop" ? "pop" : a.how === "left" || a.how === "right" ? "whoosh" : "paper", topple: "thud", jump: "boing", say: "tap", scale: "slide", shake: "static" } as Record<string, string>)[a.do]; if (id) out.push({ at: t + (a.do === "topple" || a.how === "drop" ? a.dur * 0.36 : 0), id, gain: 0.7 });
     if (a.do === "move" && a.gait !== "glide") out.push({ at: t, id: "footsteps", gain: 0.4 });
   }
-  return out.slice(0, 36);
+  for (const s of p.stirs ?? []) out.push({ at: c.cue(s.at) + (s.kind === "plop" ? 0.3 : 0), id: stirSfx[s.kind], gain: 0.45 });
+  return out.slice(0, 40);
 };
 export { ease, lump };

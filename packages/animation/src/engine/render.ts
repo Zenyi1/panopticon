@@ -6,9 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { buildSoundtrack } from "../audio/mix.ts";
-import { FPS, loadFonts, canvas, W, H } from "./canvas.ts";
-import { cueResolver } from "./cues.ts";
-import { buildShots, Painter, sceneOf, themeFor } from "./frames.ts";
+import { FPS } from "./canvas.ts";
+import { buildShots, Painter, themeFor } from "./frames.ts";
 import { hash } from "./math.ts";
 import type { StyleDef, Theme } from "./style.ts";
 
@@ -71,12 +70,8 @@ export const renderVideo = async (style: StyleDef, o: { script: Script; narratio
   } finally { rmSync(dir, { recursive: true, force: true }); }
 };
 
-export const stillCanvas = (style: StyleDef, scene: SceneSpec, theme: Theme, seed: string, t: number, dur = 6) => {
-  loadFonts();
-  const { scene: def, params } = sceneOf(style, scene), out = canvas(W, H), th = themeFor(style, theme), memo = new Map<string, unknown>();
-  out.g.save();
-  def.draw({ g: out.g, t: Math.max(0, Math.min(1, t)) * dur, dur, params, seed: hash(seed), theme: th, words: [], narration: "", cue: cueResolver(dur, [], "", params), index: 2, videoSeed: hash(seed), prior: () => undefined, memo: (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k) as any; } });
-  out.g.restore();
-  style.overlay(out.g, t * dur, th, hash(seed));
-  return out.c;
+/** One moment of a shot, as the writer described it, without captions. */
+export const stillCanvas = (style: StyleDef, scene: SceneSpec, theme: Theme, seed: string, t: number, dur = 4) => {
+  const script = { beats: [{ id: "still", narration: "", scene, holdSeconds: 0 }] } as unknown as Script, shots = buildShots(style, script, { wavPath: "", durationSec: dur, beats: [{ beatId: "still", start: 0, end: dur, words: [] }] }, seed);
+  return new Painter(style, shots, themeFor(style, theme), hash(seed), 2).frame(Math.min(0.999, Math.max(0, t)) * dur, false);
 };

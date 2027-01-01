@@ -7,6 +7,7 @@ type Part = [d: string, tone: number | null, colour?: string];
 const C = (cx: number, cy: number, r: number, ry = r) => `M${cx - r} ${cy} A${r} ${ry} 0 1 1 ${cx + r} ${cy} A${r} ${ry} 0 1 1 ${cx - r} ${cy} Z`;
 const R = (x: number, y: number, w: number, h: number) => `M${x} ${y} h${w} v${h} h${-w} Z`;
 const T: Record<string, [size: number, ...parts: Part[]]> = {
+  anvil: [0.4, ["M2 18 L30 14 L98 14 L98 40 L72 48 L66 70 L84 84 L84 100 L20 100 L20 84 L38 70 L34 48 Q14 44 2 18 Z", 0.1, "grey"], ["M36 28 H92", null]],
   // furniture
   chair: [0.55, [R(24, 4, 8, 94), 0.15, "brown"], [R(68, 52, 7, 46), 0.15, "brown"], [R(24, 50, 52, 9), 0.25, "brown"], [R(30, 14, 5, 34), 0.3, "brown"]],
   armchair: [0.62, ["M12 40 Q12 8 40 8 L62 8 Q78 8 78 34 L78 50 L90 50 Q96 52 94 66 L90 94 L14 94 L8 60 Q6 44 12 40 Z", 0.2, "red"], ["M26 56 L78 56 L80 74 L24 74 Z", 0.32, "red"], ["M18 94 L18 100 M84 94 L84 100", null]],

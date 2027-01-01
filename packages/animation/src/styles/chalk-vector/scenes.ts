@@ -4,15 +4,16 @@ import { parseExpr } from "../../engine/expr.ts";
 import { clamp, ease, lerp, noise, ramp, rng, TAU, type P } from "../../engine/math.ts";
 import { ellipse, morph, regular } from "../../engine/paths.ts";
 import { PROPS, propOf } from "../../engine/props.ts";
-import { at, flag, list, named, num, one, optAt, optNum, optText, text } from "../../engine/schema.ts";
+import { at, flag, list, named, num, one, optAt, optNum, optText, shotList, text } from "../../engine/schema.ts";
 import { common, scene, type SceneCtx, type Sfx } from "../../engine/style.ts";
 import { drawGlyph, layTex, type Laid } from "../../engine/tex.ts";
 import { SFX } from "../../audio/sfx.ts";
-import { boardSchema, boardSounds, checkBoard, checkIds, drawBoard, fnStr } from "./board.ts";
+import { boardSchema, boardSounds, checkBoard, checkIds, directBoard, drawBoard, fnStr } from "./board.ts";
 import { applyView, AREA, arrow, B, chalk, colorOf, disc, figure, footing, hand, heading, ink, inked, PAIR, setting, tex, texStr, U, words, type Box } from "./draw.ts";
 
 export const MOODS = ["curious", "building", "aha", "puzzled", "calm", "silence"] as const;
-export const TRANSITIONS = ["cut", "wipe", "fade", "push", "whip"] as const;
+export const TRANSITIONS = ["cut", "wipe", "fade", "push", "whip", "smash"] as const;
+const CUTS = ["cut", "smash", "whip", "push"] as const;
 const base = common(MOODS, TRANSITIONS, SFX), BG = one(["plain", "grid", "dots"], "plain");
 const CX = 520, S = (c: SceneCtx<any>, look: any = "plain") => setting(c, look);
 const evenly = (c: Pick<SceneCtx<any>, "cue" | "dur">, a: any, i: number, n: number, from = 0.04, to = 0.8) => (a === undefined ? c.dur * lerp(from, to, n > 1 ? i / n : 0) : c.cue(a));
@@ -20,12 +21,16 @@ const evenly = (c: Pick<SceneCtx<any>, "cue" | "dur">, a: any, i: number, n: num
 const stage = scene({
   id: "stage",
   summary: "The board itself, and the one to use most: place any shapes, graphs, maths, labels and everyday objects, then animate them step by step on the words that explain them. Coordinates are board units: [0,0] centre, x right -5..5, y UP -5..5.3 (one unit = same length both ways). Objects write themselves on at `draw`; `how: hidden` keeps an object invisible as a morph target. Give an object an `id` to use it in `steps`.",
-  schema: z.strictObject({ ...boardSchema, ...base }).superRefine((v, c) => checkIds(v as any, c)),
+  schema: z.strictObject({ ...boardSchema, shots: shotList(boardSchema, CUTS), ...base }).superRefine((v, c) => {
+    checkIds(v as any, c);
+    (v.shots as any[]).forEach((q, i) => { if (q.scene || !(q.objects || q.steps)) return; checkIds({ ...v, ...Object.fromEntries(Object.entries(q).filter(([, x]) => x !== undefined)), ...(q.objects && !q.steps ? { steps: [] } : {}) } as any, { addIssue: (m: any) => c.addIssue({ ...m, path: ["shots", i, ...(m.path ?? [])] }) } as any); });
+  }),
   examples: [
     { objects: [{ type: "regular", id: "sq", center: [0, 1], r: 2.6, sides: 4, turn: 45, fill: "blue", color: "blue" }, { type: "circle", id: "ci", center: [0, 1], r: 2.07, fill: "coral", color: "coral", how: "hidden" }, { type: "math", id: "eq", tex: "\\text{same area}", at: [0, 4.4], size: 0.8, draw: "same area" }], steps: [{ at: "becomes", do: "morph", target: "sq", into: "ci", dur: 1.4 }, { at: "same area", do: "pulse", target: "sq" }] },
     { board: "grid", objects: [{ type: "axes", origin: [-3, -2], left: 0, right: 7, up: 6, down: 0 }, { type: "graph", id: "f", fn: "x^2/k", k: 4, domain: [0, 6], origin: [-3, -2] }, { type: "dot", id: "p", at: [-3, -2], color: "coral" }, { type: "prop", prop: "cup", center: [3.4, -3.8], size: 1.4 }], steps: [{ at: 0.3, do: "follow", target: "p", along: "f", to: 0.8, dur: 2 }, { at: 0.7, do: "set-k", target: "f", to: 9 }, { at: 0.8, do: "camera", x: -1, y: 0, zoom: 1.5 }] },
+    { objects: [{ type: "circle", id: "hole", center: [0, 1], r: 3 }, { type: "rect", id: "edge", center: [2.7, 1], w: 0.6, h: 2.6, color: "coral", fill: "coral", draw: "the last plank" }], shots: [{ at: "sticks out", focus: { x: 2.7, y: 1, zoom: 2.4 } }] },
   ],
-  draw: (c) => drawBoard(c as any), check: (c) => checkBoard(c as any), sounds: (c) => boardSounds(c as any),
+  draw: (c) => drawBoard(c as any), check: (c) => checkBoard(c as any), sounds: (c) => boardSounds(c as any), enliven: directBoard,
 });
 
 const question = scene({
@@ -244,4 +249,21 @@ const title = scene({
   },
   sounds: () => [{ at: 0.05, id: "tap" }, { at: 0.9, id: "chalk" }] as Sfx[],
 });
-export const scenes = [stage, question, equation, graph, dots, chance, tiles, line, compare, circle, network, title];
+const ending = scene({
+  id: "ending",
+  summary: "The payoff, and the last picture: the episode's drawing flies up small, the tempting `wrong` answer is scratched out, and `result` slams in huge at `at`, boxed, with chalk flying. `line` says it in plain words. It holds on that picture, so leave 1.5 s after `at` (holdSeconds).",
+  schema: z.strictObject({ result: texStr(60), wrong: texStr(40).optional(), line: optText(40), at: at.default(0.5), picture: flag(true), color: colorOf("yellow"), board: BG, ...base }),
+  examples: [{ result: "23", wrong: "183", line: "people are enough", at: "twenty-three" }],
+  draw(c) {
+    const { g, t, params: p, theme: th } = c; S(c, p.board); const s = Math.min(c.cue(p.at), c.dur - 0.8), u = t - s, col = ink(th, p.color), pic = p.picture && recall(c, { x0: 150, x1: 890, y0: H * 0.085, y1: H * 0.33 }), y = H * (pic ? 0.47 : 0.34), L = c.memo("l", () => { const f = (x: string, size: number, max: number) => { const q = layTex(g, x, size); return q.w > max ? layTex(g, x, (size * max) / q.w) : q; }; return { r: f(p.result, 290, 800), w: p.wrong ? f(p.wrong, 260, 760) : null }; });
+    if (L.w) { const e = ease("smooth", ramp(u, 0, 0.3)); saved(g, () => { g.translate(CX + e * 250, y - e * (L.r.up + L.r.down) * 0.5 - e * 110); g.scale(1 - e * 0.62, 1 - e * 0.62); g.globalAlpha = 1 - e * 0.35; tex(g, L.w!, 0, 0, { size: 0, th, p: ramp(t, 0.15, 0.6) }); const w = L.w!.w / 2 + 40, k = ramp(t, Math.max(0.5, s - 0.45), 0.3); chalk(g, [[-w, 60], [w, -60]], { color: th.coral!, w: 18, p: clamp(k * 2) }); chalk(g, [[-w, -50], [w, 55]], { color: th.coral!, w: 18, p: clamp(k * 2 - 1) }); }); }
+    else if (u < 0) for (let i = 0; i < 3; i++) chalk(g, ellipse(CX, y, 250 + i * 34, 150 + i * 26, 60, -2 + t * (2.4 - i), TAU * 0.7 - 2 + t * (2.4 - i)), { color: ink(th, "dim"), w: 7, p: ramp(t, i * 0.2, 0.6) });
+    if (u < 0) return; const k = 1 + 1.4 * (1 - ease("out", Math.min(1, u / 0.13))) + 0.03 * Math.sin(u * 3.2), jolt = Math.exp(-u * 8) * 18, w = Math.min(480, L.r.w / 2 + 60), h = (L.r.up + L.r.down) / 2 + 46;
+    saved(g, () => { g.translate(CX + Math.sin(u * 70) * jolt, y); g.scale(k, k); g.globalAlpha = Math.min(1, u / 0.06); tex(g, L.r, 0, 0, { size: 0, th, color: p.color, halo: true }); chalk(g, [[-w, h], [w, h], [w, -h], [-w, -h], [-w, h]], { color: col, w: 13, p: ramp(u, 0.12, 0.4), glow: 0.6 + 0.4 * Math.sin(u * 4) }); });
+    const r = rng("payoff", c.seed); for (let i = 0; i < 40; i++) { const a = r() * TAU, v = r.range(500, 1300), x = CX + Math.cos(a) * (w * 0.7 + v * u * Math.exp(-u)), yy = y + Math.sin(a) * (h * 0.7 + v * 0.7 * u * Math.exp(-u)) + 500 * u * u, rr = r.range(5, 15) * clamp(1.5 - u); if (rr > 0.5) disc(g, [x, yy], rr, [th.chalk!, th.yellow!, th.coral!, th.blue!][i % 4]!); }
+    for (let i = 0; i < 18; i++) { const a = (i / 18) * TAU, q = ramp(u, 0.1, 0.25), far = 62 + 40 * (i % 2) + 16 * Math.sin(u * 5 + i), e: P = [CX + Math.cos(a) * (w + 42), y + Math.sin(a) * (h + 42)]; if (Math.abs(Math.sin(a)) > 0.3 && (pic || L.w) && Math.sin(a) < 0) continue; if (p.line && Math.sin(a) > 0.3) continue; chalk(g, [e, [clamp(e[0] + Math.cos(a) * far, 30, W - 30), e[1] + Math.sin(a) * far]], { color: th.coral!, w: 10, p: q }); }
+    if (p.line) words(g, p.line, CX, y + h + 74, { size: 84, max: 900, lines: 1, color: th.chalk!, p: ramp(u, 0.45, 0.5), font: "BricX" });
+  },
+  sounds: (c) => { const s = Math.min(c.cue(c.params.at), c.dur - 0.8); return [{ at: 0.15, id: "chalk" }, ...(c.params.wrong ? [{ at: Math.max(0.5, s - 0.45), id: "wrong", gain: 0.5 }] : []), { at: s, id: "thud", gain: 1.1 }, { at: s + 0.05, id: "success" }]; },
+});
+export const scenes = [stage, ending, question, equation, graph, dots, chance, tiles, line, compare, circle, network, title];

@@ -10,6 +10,6 @@ export const estimateNarration = (script: Script): Narration => {
 };
 /** What a viewer could not see or read, beat by beat, found by staging the script without painting it. */
 export const layoutProblems = (style: StyleDef, script: Script): string[] => {
-  loadFonts(); const shots = buildShots(style, script, estimateNarration(script), "layout"), g = canvas(W / 8, H / 8).g;
-  return shots.flatMap((s) => { if (!s.scene.check) return []; const kept = new Map<string, unknown>(); return s.scene.check({ g, ...contextOf(shots, s, style.theme, 1, s.dur, (k, make) => { if (!kept.has(k)) kept.set(k, make()); return kept.get(k) as any; }) }).slice(0, 3).map((m) => `beat ${s.index + 1} (${script.beats[s.index]!.id}) ${s.scene.id}: ${m}`); });
+  loadFonts(); const shots = buildShots(style, script, estimateNarration(script), "layout", true), g = canvas(W / 8, H / 8).g;
+  return shots.flatMap((s) => { if (!s.scene.check) return []; const kept = new Map<string, unknown>(); return s.scene.check({ g, ...contextOf(shots, s, style.theme, 1, s.dur, (k, make) => { if (!kept.has(k)) kept.set(k, make()); return kept.get(k) as any; }) }).slice(0, 3).map((m) => `beat ${s.beat + 1} (${script.beats[s.beat]!.id}) ${s.scene.id}: ${m}`); });
 };
