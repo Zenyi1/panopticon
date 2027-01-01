@@ -10,6 +10,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { LayerProvider } from "@astryxdesign/core/Layer";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { HStack, VStack } from "@astryxdesign/core/Layout";
 import { Link } from "@astryxdesign/core/Link";
 import { Theme } from "@astryxdesign/core/theme";
@@ -18,7 +19,7 @@ import { TopNav, TopNavHeading, TopNavItem } from "@astryxdesign/core/TopNav";
 import { panopticonTheme } from "./theme/panopticon.js";
 import type { State } from "../server/data.ts";
 import { IdeaDialog, type IdeaDraft } from "./idea.tsx";
-import { act, bindToast, toast, useData, useRoute } from "./lib.ts";
+import { act, bindToast, call, readMode, toast, type Mode, useData, useRoute } from "./lib.ts";
 import { Accounts } from "./pages/accounts.tsx";
 import { Activity } from "./pages/activity.tsx";
 import { Channel } from "./pages/channel.tsx";
@@ -29,8 +30,6 @@ import { VideoPage, Videos } from "./pages/videos.tsx";
 import { Icon, Loading, Page, ResumeDialog, Status, anyConsequence } from "./ui.tsx";
 
 const NAV = [["", "Today"], ["schedule", "Schedule"], ["channels", "Channels"], ["videos", "Videos"], ["accounts", "Accounts"], ["activity", "Activity"]] as const;
-type Mode = "system" | "light" | "dark";
-const readMode = (): Mode => { try { const t = localStorage.getItem("theme"); return t === "light" || t === "dark" ? t : "system"; } catch { return "system"; } };
 
 function App() {
   const [mode, setMode] = useState(readMode);
@@ -63,6 +62,7 @@ function Shell({ mode, cycle }: { mode: Mode; cycle: () => void }) {
         <HStack paddingInline={2}><Status tone={running ? "good" : "quiet"} icon={running ? "ok" : state.paused ? "pause" : "dash"}>{state.paused ? "Paused" : state.runner ? "Running" : "Not running"}</Status></HStack>
         {state.paused ? <Button label="Resume" variant="primary" icon={<Icon name="play" />} onClick={resume} />
           : <Button label="Pause all" icon={<Icon name="pause" />} tooltip="Stops making, posting and automatic replies on every channel" onClick={() => void act("POST", "/pause", { paused: true }, "Paused. Nothing is made, posted or answered until you resume")} />}
+        {state.hosted && <DropdownMenu button={{ label: "Log out", variant: "ghost" }} alignment="end" items={[{ label: "On this browser", onClick: () => void logOut(false) }, { label: "Everywhere", onClick: () => void logOut(true) }]} />}
       </HStack>} />
   );
   return (
@@ -77,5 +77,8 @@ function Shell({ mode, cycle }: { mode: Mode; cycle: () => void }) {
       {resuming && <ResumeDialog state={state} onClose={() => setResuming(false)} />}
     </AppShell>
   );
+}
+async function logOut(everywhere: boolean) {
+  try { await call("POST", "/logout", { everywhere }); location.replace("/login"); } catch (e) { toast((e as Error).message, { bad: true }); }
 }
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);

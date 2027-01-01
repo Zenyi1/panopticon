@@ -41,7 +41,7 @@ function Headline({ state, data, resume }: { state: State; data: TodayData; resu
       <List listStyle="decimal" edge="flush">
         <ListItem label="Within minutes" description="Claude writes ideas for the next few days. They appear here." />
         <ListItem label="You answer, or not" description="An idea nobody answers is approved when its time is up. Each one shows that time." />
-        <ListItem label="About 30 hours before a slot" description="The video is written, voiced and animated on this computer." />
+        <ListItem label="About 30 hours before a slot" description={`The video is written, voiced and animated${state.hosted ? "" : " on this computer"}.`} />
         <ListItem label="At the slot" description="It posts to the accounts you connected. For the others you get the video and caption to post by hand." />
       </List>
       <HStack gap={2}><Button label="Resume and start" variant="primary" size="lg" icon={<Icon name="play" />} onClick={resume} /><Button label="Set up accounts first" size="lg" href="#/accounts" /></HStack>

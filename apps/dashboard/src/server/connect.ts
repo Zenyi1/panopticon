@@ -3,17 +3,20 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { Platform, type Store } from "@pan/core";
 import type { PublishPart } from "./deps.ts";
+import type { Hosted } from "./security.ts";
 
 export const RETURN_PATH = "/connect/return";
+/** Hosted there is one address for both. Locally Google accepts any port on 127.0.0.1, while Meta only accepts localhost. */
+export const returnAddress = (hosted: Hosted | null, port: () => number) => (p: Platform) => hosted ? `${hosted.origin}${RETURN_PATH}` : `http://${p === "youtube" ? "127.0.0.1" : "localhost"}:${port()}${RETURN_PATH}`;
 interface Tools {
-  store: Store; port: () => number; publish: () => Promise<PublishPart>;
+  store: Store; home: () => string; returnTo: (p: Platform) => string; publish: () => Promise<PublishPart>;
   body: <S extends z.ZodType>(c: Context, schema: S) => Promise<z.infer<S>>;
   outside: <T>(f: () => Promise<T> | T) => Promise<T>;
 }
 const Secret = z.string().trim().min(1, "Fill in every field").max(4000);
 const Account = z.object({ channelId: z.string().regex(/^[a-z0-9-]{1,80}$/), platform: Platform });
 
-export function connectRoutes(app: Hono, { store, port, publish, body, outside }: Tools) {
+export function connectRoutes(app: Hono, { store, home, returnTo, publish, body, outside }: Tools) {
   let last: { ok: boolean; message: string } | null = null;
 
   app.post("/api/connect/app/google", async (c) => {
@@ -50,9 +53,7 @@ export function connectRoutes(app: Hono, { store, port, publish, body, outside }
   });
   app.post("/api/connect/begin", async (c) => {
     const b = await body(c, Account.extend({ handle: z.string().trim().max(60).optional() })), p = await publish();
-    // Google accepts any port on 127.0.0.1; Meta only accepts localhost.
-    const redirectUri = `http://${b.platform === "youtube" ? "127.0.0.1" : "localhost"}:${port()}${RETURN_PATH}`;
-    const { url } = await outside(() => p.beginConnection(store, b.channelId, b.platform, { redirectUri, handle: b.handle }));
+    const { url } = await outside(() => p.beginConnection(store, b.channelId, b.platform, { redirectUri: returnTo(b.platform), handle: b.handle }));
     last = null;
     return c.json({ url });
   });
@@ -64,7 +65,7 @@ export function connectRoutes(app: Hono, { store, port, publish, body, outside }
       const a = await (await publish()).completeConnection(store, { state: q("state"), code: q("code"), error: q("error") });
       last = { ok: true, message: `${{ youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram" }[a.platform]} is connected${a.handle ? ` as ${a.handle}` : ""}.` };
     } catch (e) { last = { ok: false, message: (e as Error).message.slice(0, 500) }; }
-    return c.redirect(`http://127.0.0.1:${port()}/#/accounts/return`, 303);
+    return c.redirect(`${home()}/#/accounts/return`, 303);
   });
   app.get("/api/connect/result", (c) => c.json(last));
 }

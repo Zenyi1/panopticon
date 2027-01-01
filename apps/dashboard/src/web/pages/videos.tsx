@@ -52,7 +52,7 @@ export function VideoTable({ rows, hideChannel, stale, none = "" }: { rows: Row[
     { key: "posts", header: "Platforms", width: pixel(150), renderCell: (v) => v.posts.length ? <Platforms list={v.posts} /> : <Muted>Not yet</Muted> },
     { key: "views", header: "Views", align: "end", width: pixel(80), renderCell: (v) => v.views === null ? <Unknown why="No numbers yet" /> : <Text hasTabularNumbers>{num(v.views)}</Text> },
   ];
-  return <Table className={stale ? "sticky stale" : hideChannel ? "" : "sticky"} data={rows} idKey="id" columns={columns} density="compact" hasHover emptyState={<Empty>{none}</Empty>} />;
+  return <Table className={stale ? "sticky stale" : hideChannel ? "" : "sticky"} data={rows} idKey="id" columns={columns} density="compact" hasHover emptyState={<HStack paddingInline={hideChannel ? 0 : 6}><Empty>{none}</Empty></HStack>} />;
 }
 
 export function VideoPage({ id, state }: { id: string; state: State }) {

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -8,8 +8,9 @@ import { Data } from "./data.ts";
 import type { PartName, Parts } from "./deps.ts";
 import { WORKING, deadline, safeUrl, slots } from "./forecast.ts";
 import { inside, mediaFile, sendFile } from "./files.ts";
-import { connectRoutes } from "./connect.ts";
-import { guard } from "./security.ts";
+import { connectRoutes, returnAddress } from "./connect.ts";
+import { Auth, PUBLIC } from "./auth.ts";
+import { guard, type Hosted } from "./security.ts";
 
 export const DIST = resolve(import.meta.dirname, "../../dist");
 const DAY = 86_400_000;
@@ -25,9 +26,29 @@ const When = z.iso.datetime({ offset: true }).transform((s) => new Date(s).toISO
 const HOSTS: Record<Platform, string[]> = { youtube: ["youtube.com", "youtu.be"], tiktok: ["tiktok.com"], instagram: ["instagram.com"] };
 const NAMES: Record<Platform, string> = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram" };
 
-export function createApp(data: Data, port: () => number, dist = DIST) {
+/** The files the login page needs, from Vite's list. The rest of the app stays behind the login. */
+function loginAssets(dist: string) {
+  let at = 0, set = new Set<string>();
+  return () => {
+    try {
+      const path = join(dist, ".vite/manifest.json"), m = statSync(path).mtimeMs;
+      if (m === at) return set;
+      const list = JSON.parse(readFileSync(path, "utf8")) as Record<string, { file: string; css?: string[]; assets?: string[]; imports?: string[]; dynamicImports?: string[] }>, seen = new Set<string>(), files = new Set<string>();
+      const add = (k: string) => { const e = list[k]; if (!e || seen.has(k)) return; seen.add(k); for (const f of [e.file, ...e.css ?? [], ...e.assets ?? []]) files.add(`/${f}`); [...e.imports ?? [], ...e.dynamicImports ?? []].forEach(add); };
+      add("login.html"); at = m; set = files;
+    } catch { at = 0; set = new Set(); }
+    return set;
+  };
+}
+
+/** With `hosted` and `auth` every route needs the login, except what Auth lists. Without them this is the local copy. */
+export function createApp(data: Data, port: () => number, { dist = DIST, hosted = null, auth = null }: { dist?: string; hosted?: Hosted | null; auth?: Auth | null } = {}) {
+  if (hosted && !auth) throw new Error("A hosted copy needs a login");
   const { store, deps } = data, app = new Hono(), busy = new Set<string>();
-  app.use(guard(port));
+  // For the proxy and the container, which ask by another name than the public one. It says nothing else.
+  if (hosted) app.get("/healthz", (c) => c.text("ok"));
+  app.use(guard(port, hosted));
+  if (auth) app.use(auth.guard(loginAssets(dist)));
   app.use("/api/*", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "Too much text" }, 413) }));
   app.onError((e, c) => {
     if (e instanceof Refused) return c.json({ error: e.message }, e.status);
@@ -311,7 +332,8 @@ export function createApp(data: Data, port: () => number, dist = DIST) {
     return c.json({ ok: true });
   });
 
-  connectRoutes(app, { store, port, publish: () => part("publish"), body, outside });
+  auth?.routes(app);
+  connectRoutes(app, { store, home: () => hosted?.origin ?? `http://127.0.0.1:${port()}`, returnTo: returnAddress(hosted, port), publish: () => part("publish"), body, outside });
 
   // ------------------------------------------------------------- the page
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
@@ -319,8 +341,11 @@ export function createApp(data: Data, port: () => number, dist = DIST) {
     const path = inside(join(dist, "assets"), join(dist, c.req.path), [".js", ".css", ".svg", ".woff2"]);
     return path ? sendFile(c.req.raw, path, { "Cache-Control": "public, max-age=31536000, immutable" }) : c.notFound();
   });
-  app.get("*", (c) => existsSync(join(dist, "index.html"))
-    ? sendFile(c.req.raw, join(dist, "index.html"), { "Cache-Control": "no-cache" })
-    : c.text("The dashboard has not been built yet. Run: npm run build -w @pan/dashboard", 503));
+  // Hosted pages are not kept, so the Back button after logging out shows nothing.
+  const page = (c: Context, name: string) => existsSync(join(dist, name))
+    ? sendFile(c.req.raw, join(dist, name), { "Cache-Control": hosted ? "no-store" : "no-cache" })
+    : c.text("The dashboard has not been built yet. Run: npm run build -w @pan/dashboard", 503);
+  if (auth) app.get(PUBLIC.login, (c) => page(c, "login.html"));
+  app.get("*", (c) => page(c, "index.html"));
   return app;
 }

@@ -12,7 +12,7 @@ const LATE_MS = 3 * 3_600_000;
 export class Data {
   private cfg: { at: number; list: ChannelConfig[]; error: string | null } = { at: 0, list: [], error: null };
   private views = new Map<string, { at: number; value: Map<string, DayViews[]> }>();
-  constructor(readonly store: Store, readonly deps: Deps, readonly runner: boolean) {}
+  constructor(readonly store: Store, readonly deps: Deps, readonly runner: boolean, private readonly place: { hosted: boolean; /** Hosted: the address to paste into Google and Meta. */ returnTo: string | null }) {}
 
   /** A broken channel file must not take the dashboard down: keep the last good list and say what is wrong. */
   channels(): ChannelConfig[] {
@@ -42,7 +42,7 @@ export class Data {
     const moves = (videoId: string, at: string) => late(at) && store.list("posts", { videoId }).every((p) => p.status === "pending" && p.attempts === 0);
     const moved = due.filter(([id, ps]) => moves(id, ps[0]!.scheduledFor)).length;
     return {
-      now: now.toISOString(), runner: this.runner, paused, configError: this.cfg.error,
+      now: now.toISOString(), runner: this.runner, hosted: this.place.hosted, paused, configError: this.cfg.error,
       neverStarted: store.setting("started") !== "1" && this.count("SELECT count(*) n FROM posts") === 0 && this.count("SELECT count(*) n FROM videos") === 0,
       onResume: { ideas: overdueIdeas, posts: due.length - moved, moved },
       channels: channels.map((c) => ({
@@ -219,7 +219,7 @@ export class Data {
     });
   }
   /** Which shared app details are saved: yes or no, never the details. */
-  private async apps() { const p = await this.deps.get("publish"); return p ? { ...p.savedApps(), bufferLeft: p.bufferSlotsLeft(this.store) } : null; }
+  private async apps() { const p = await this.deps.get("publish"); return p ? { ...p.savedApps(), bufferLeft: p.bufferSlotsLeft(this.store), returnTo: this.place.returnTo } : null; }
   async accounts() {
     const channels = this.channels();
     await this.ensureAccounts(channels);

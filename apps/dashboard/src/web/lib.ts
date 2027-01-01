@@ -7,6 +7,8 @@ export async function call<T = unknown>(method: string, path: string, body?: unk
   try {
     res = await fetch(`/api${path}`, method === "GET" ? undefined : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
   } catch { throw new Error("The dashboard server is not answering. Is Panopticon still running?"); }
+  // Only a hosted copy answers 401. The place inside the app stays behind the #.
+  if (res.status === 401) { location.replace(`/login${location.hash}`); throw new Error("You are logged out"); }
   const json = await res.json().catch(() => null) as (T & { error?: string }) | null;
   if (!res.ok) throw new Error(json?.error ?? `The server answered ${res.status}`);
   return json as T;
@@ -53,6 +55,10 @@ export async function copy(text: string, what: string) {
   try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
   catch { toast("The browser did not allow copying", { bad: true }); }
 }
+
+// ------------------------------------------------------------- theme
+export type Mode = "system" | "light" | "dark";
+export const readMode = (): Mode => { try { const t = localStorage.getItem("theme"); return t === "light" || t === "dark" ? t : "system"; } catch { return "system"; } };
 
 // ------------------------------------------------------------- routes
 export function useRoute() {

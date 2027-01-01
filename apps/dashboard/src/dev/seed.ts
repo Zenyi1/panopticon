@@ -1,7 +1,7 @@
 /**
  * Fills a throwaway data folder with invented channels, videos and numbers for developing the dashboard.
  *   PAN_DATA_DIR=/some/scratch/folder npm run seed -w @pan/dashboard -- [number of channels]
- * Everything is labelled fictional, and it refuses to touch the real data folder or a folder it did not create.
+ * Everything is labelled fictional, and it refuses to touch the real data folder a hosted copy, or a folder that holds anything it did not make itself.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -11,11 +11,12 @@ import { CHANNELS_DIR, PLATFORMS, ROOT, Store, loadChannels, type ChannelConfig,
 import { upcomingSlots } from "../../../daemon/src/slots.ts";
 
 export function safeSeedDir(given: string | undefined): string {
+  if (process.env.PAN_PUBLIC_URL?.trim()) throw new Error("This is a hosted copy (PAN_PUBLIC_URL is set). It only ever holds real data.");
   if (!given) throw new Error("Set PAN_DATA_DIR to a throwaway folder first.");
   mkdirSync(resolve(given), { recursive: true });
   const dir = realpathSync(resolve(given)), root = realpathSync(ROOT);
   if (dir === root || dir.startsWith(root + sep) || root.startsWith(dir.endsWith(sep) ? dir : dir + sep)) throw new Error("Refusing to write invented data inside the project. Use a folder outside it.");
-  if (["panopticon.db", "secrets.json"].some((f) => existsSync(join(dir, f))) && !existsSync(join(dir, "FICTIONAL"))) throw new Error("That folder holds data this script did not make. Refusing to touch it.");
+  if (readdirSync(dir).length && !existsSync(join(dir, "FICTIONAL"))) throw new Error("That folder already holds something this script did not make. Refusing to touch it.");
   return dir;
 }
 
