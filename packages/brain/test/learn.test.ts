@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Store, type Ask } from "@pan/core";
-import { ensurePlaybook, learn, parseRules, rollbackPlaybook } from "../src/index.ts";
+import { chooseTraits, ensurePlaybook, learn, parseRules, rollbackPlaybook, scoreVideos } from "../src/index.ts";
 import { DAY, START, addMetrics, addPost, addVideo, fakeAsk, iso, noLesson, ordinary, testChannel, traits } from "./helpers.ts";
 
 const c = testChannel(), never: Ask = async () => { throw new Error("must not ask"); };
@@ -73,6 +73,41 @@ test("a version that looks worse but might be unlucky gets more videos before an
   s.update("playbooks", { channelId: "ch", version: 2 }, { rules: "changed" });
   ordinary(s, 6, 850, { from: 10, version: 2 });
   assert.equal(await learn(s, c, { now: now(30), ask: never }), null);
+});
+
+test("learning cannot bring back unresolved endings, as an option or as a rule", async () => {
+  const s = setup(); ordinary(s, 9);
+  const lesson = (text: string, newOption: unknown = null) => fakeAsk(() => ({ changes: [{ action: "add", ruleId: null, text, evidence: ["V1"], why: "A guess." }], newOption, proposal: null }));
+  await assert.rejects(learn(s, c, { now: now(20), ask: lesson("Name the place in the first line.", { trait: "endingType", value: "open-question", why: "x" }) }));
+  let version = 1;
+  for (const [text, kept] of [
+    ["Leave the ending open so viewers argue about it.", false], ["End on a quiet image of the empty ferry.", false], ["The last line should hint at what the creature did.", false],
+    ["Finish with a question the viewer has to answer.", false], ["Use an ambiguous final beat and ending.", false], ["Close every story on a cliffhanger.", false],
+    ["End on the creature acting, and name what it took.", true], ["Open on one ordinary object that is slightly wrong.", true],
+  ] as const) {
+    const before = parseRules(s.latestPlaybook("ch")!.rules).length;
+    const p = (await learn(s, c, { now: now(20), ask: lesson(text) }))!;
+    assert.equal(parseRules(p.rules).length, before + Number(kept), text);
+    version = p.version; ordinary(s, 5, 1000, { from: 9 + version * 5, version });
+  }
+});
+
+test("old playbooks and videos with removed endings still load, score and teach, but are not chosen again", async () => {
+  const s = setup(), one = s.latestPlaybook("ch")!;
+  s.update("playbooks", { channelId: "ch", version: 1 }, {
+    weights: { ...one.weights, endingType: { twist: 0.5, "quiet-image": 2, "open-question": 1.5, "loop-back": 0.8, "learned-vague-one": 1 } },
+    rules: one.rules + "\n- [R4] (supported) Hold the final picture for a moment. — evidence: endingType=quiet-image (9 videos, average +0.60, effect +0.40)",
+  });
+  ordinary(s, 12, 1000, { traits: (i) => traits({ endingType: ["quiet-image", "open-question", "twist"][i % 3] }) });
+  const scores = scoreVideos(s, "ch");
+  assert.ok(scores.every((x) => x.score !== null)); assert.equal(scores[0]!.traits.endingType, "quiet-image");
+  const allowed = ["twist", "creature-wins", "narrow-escape", "role-swap", "loop-back"];
+  for (const t of chooseTraits(s, c, 60)) assert.ok(allowed.includes(t.endingType), t.endingType);
+  const p = (await learn(s, c, { now: now(25), ask: noLesson }))!;
+  assert.deepEqual(Object.keys(p.weights.endingType!), allowed);
+  assert.equal(parseRules(p.rules).find((r) => r.id === 4)!.status, "tentative", "its evidence can no longer be confirmed");
+  const back = rollbackPlaybook(s, "ch", 1); assert.ok("quiet-image" in back.weights.endingType!);
+  for (const t of chooseTraits(s, c, 60)) assert.ok(allowed.includes(t.endingType), "also after restoring an old version");
 });
 
 test("manual rollback appends a copy", () => {

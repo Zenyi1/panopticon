@@ -5,8 +5,11 @@ import { pickWeighted, type Rng } from "./stats.ts";
 /** `slot` is not learned: the daemon fills posting slots in time order, so a chosen slot would not be the real one. */
 export const LEARNED_TRAITS = ["format", "hookType", "topicCluster", "pacing", "endingType"] as const;
 export type TraitName = (typeof LEARNED_TRAITS)[number];
-/** Traits whose vocabulary may grow by learning. Formats belong to the owner's channel file. */
-export const GROWABLE = ["hookType", "topicCluster", "endingType"] as const;
+/**
+ * Traits whose vocabulary may grow by learning. Formats belong to the owner's channel file. Endings are a fixed list
+ * below: the owner wants every story to end clearly, so learning may prefer one of these endings but never invent one.
+ */
+export const GROWABLE = ["hookType", "topicCluster"] as const;
 export const PACINGS = ["slow", "medium", "fast"] as const;
 
 /** Share of picks that ignores what was learned and tries any value. */
@@ -14,40 +17,47 @@ export const EXPLORE = 0.25;
 /** Recent combinations a new pick should not repeat. */
 const AVOID_RECENT = 6;
 
-type Vocabulary = Record<(typeof GROWABLE)[number], string[]>;
+/** Every ending type must resolve: what happened is shown and complete. Nothing open, hinted or merely atmospheric. */
+type Vocabulary = Record<(typeof GROWABLE)[number] | "endingType", string[]>;
 const NICHES: { match: RegExp; words: Vocabulary }[] = [
   { match: /horror|scary|creep|ghost|monster/i, words: {
     hookType: ["ordinary-detail-wrong", "warning-to-viewer", "confession", "in-the-middle"],
     topicCluster: ["isolated-place", "night-work", "family-home", "everyday-object", "travel"],
-    endingType: ["twist", "quiet-image", "open-question", "loop-back"] } },
+    endingType: ["twist", "creature-wins", "narrow-escape", "role-swap", "loop-back"] } },
   { match: /math|physics|science|geometry/i, words: {
     hookType: ["tempting-question", "impossible-claim", "watch-this-shape", "viewer-guess"],
     topicCluster: ["geometry", "probability", "numbers", "infinity", "everyday-objects"],
-    endingType: ["answer-clicks", "challenge-viewer", "loop-back"] } },
+    endingType: ["answer-clicks", "wrong-answer-falls", "one-step-further", "loop-back"] } },
   { match: /histor/i, words: {
     hookType: ["absurd-fact", "terrible-decision", "in-the-middle", "you-are-there"],
     topicCluster: ["war-and-blunders", "royalty", "work-and-daily-life", "inventions", "crime-and-fraud"],
-    endingType: ["deadpan-consequence", "what-remains-today", "loop-back"] } },
+    endingType: ["deadpan-consequence", "what-remains-today", "ironic-reversal", "loop-back"] } },
 ];
 const GENERIC: Vocabulary = {
   hookType: ["question", "surprising-claim", "in-the-middle", "you-are-there"],
   topicCluster: ["origins", "how-it-works", "people", "myths", "everyday-life"],
-  endingType: ["payoff", "open-question", "loop-back"],
+  endingType: ["payoff", "reversal", "loop-back"],
 };
 
+const vocabulary = (channel: ChannelConfig): Vocabulary =>
+  (NICHES.find((n) => n.match.test(channel.niche)) ?? NICHES.find((n) => n.match.test(channel.brief)))?.words ?? GENERIC;
+
 export function defaultWeights(channel: ChannelConfig): Playbook["weights"] {
-  const words = (NICHES.find((n) => n.match.test(channel.niche)) ?? NICHES.find((n) => n.match.test(channel.brief)))?.words ?? GENERIC;
+  const words = vocabulary(channel);
   const even = (vs: readonly string[]) => Object.fromEntries(vs.map((v) => [v, 1]));
-  return currentWeights(channel, { hookType: even(words.hookType), topicCluster: even(words.topicCluster), endingType: even(words.endingType) });
+  return currentWeights(channel, { hookType: even(words.hookType), topicCluster: even(words.topicCluster) });
 }
 
-/** Playbook weights reconciled with the channel file, which always decides which formats exist. */
+/**
+ * Playbook weights reconciled with the channel file, which decides which formats exist, and with the fixed endings.
+ * Older playbooks may hold endings that are no longer allowed: those are dropped here and new ones start at 1.
+ */
 export function currentWeights(channel: ChannelConfig, stored: Playbook["weights"]): Playbook["weights"] {
   const fixed = (name: TraitName, values: readonly string[]) => Object.fromEntries(values.map((v) => [v, stored[name]?.[v] ?? 1]));
   return {
     format: fixed("format", channel.formats.map((f) => f.id)),
     hookType: { ...stored.hookType }, topicCluster: { ...stored.topicCluster },
-    pacing: fixed("pacing", PACINGS), endingType: { ...stored.endingType },
+    pacing: fixed("pacing", PACINGS), endingType: fixed("endingType", vocabulary(channel).endingType),
   };
 }
 

@@ -9,6 +9,7 @@ test("a new channel explores every option, using only formats from its file", ()
   for (const c of loadChannels()) {
     const s = new Store(":memory:"), ts = chooseTraits(s, c, 40, seeded(3)), w = ensurePlaybook(s, c).weights;
     for (const [k, vs] of Object.entries(w)) assert.deepEqual(new Set(ts.map((t) => t[k as "format"])), new Set(Object.keys(vs)), `${c.id} ${k}`);
+    for (const e of Object.keys(w.endingType!)) assert.doesNotMatch(e, /open|question|quiet|image|hint|challenge/, `${c.id}: every ending resolves`);
     assert.deepEqual(new Set(Object.keys(w.format!)), new Set(c.formats.map((f) => f.id)));
   }
 });

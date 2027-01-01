@@ -4,12 +4,12 @@ import { defaultWeights } from "./traits.ts";
 
 export interface Rule { id: number; status: "tentative" | "supported"; text: string; evidence: string }
 const LINE = /^- \[R(\d+)\] \((tentative|supported)\) (.*?) — evidence: (.*)$/;
-const HEADER = "The channel brief and guardrails always win over these rules. Tentative rules are hunches: lean on them, but vary.";
+const HEADER = "The channel brief and guardrails always win over these rules. Tentative rules are hunches: lean on them, but vary. Every ending is shown and complete: a first-time viewer can say exactly what happened.";
 
 const STARTING_RULES = [
   "The first spoken sentence must raise a specific question in the viewer's mind; no greeting and no introduction of the channel.",
   "Every beat should change something (new information, new picture or new stakes). Cut any beat that only repeats.",
-  "End as soon as the payoff lands, on a line that makes the opening worth hearing again. No outro and no request to follow.",
+  "Show the decisive event and say plainly how it ends, then stop at once. No hint to work out, no outro and no request to follow.",
 ];
 
 export const renderRules = (rules: Rule[]) =>
