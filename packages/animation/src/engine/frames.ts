@@ -1,7 +1,7 @@
 import type { Narration, SceneSpec, Script, WordTiming } from "@pan/core";
 import { canvas, loadFonts, saved, W, H, type Canvas } from "./canvas.ts";
 import { chunkWords, drawCaptions, type CaptionChunk } from "./captions.ts";
-import { cueResolver, fixed, mapCues, type At } from "./cues.ts";
+import { cueResolver, fixed, mapCues, punctual, type At } from "./cues.ts";
 import { clamp, ease, hash, lerp, ramp } from "./math.ts";
 import { explain } from "./schema.ts";
 import type { SceneCtx, SceneDef, Sfx, StyleDef, Theme } from "./style.ts";
@@ -52,12 +52,15 @@ export const buildShots = (style: StyleDef, script: Script, narration: Narration
     last = tr;
     // 1. cuts written in the script
     const { shots: cuts = [], ...base } = params, pinned = cuts.length ? mapCues(base, (n) => fixed(n * dur)) : base; let pieces: Piece[] = [{ t0: 0, scene, params: pinned, transition: i ? tr : "cut", key: `${i}` }];
+    let carry: Record<string, unknown> = {}; // what earlier cuts changed stays changed
     for (const { c, t } of cuts.map((c: any) => ({ c, t: cueAt(0, dur)(c.at) })).sort((a: any, q: any) => a.t - q.t)) {
       if (t - pieces[pieces.length - 1]!.t0 < (pieces.length > 1 ? 0.35 : 0.3) || dur - t < 0.3) continue;
+      const was = pieces[pieces.length - 1]!; carry = mapCues(carry, (n) => fixed(was.t0 + n * (t - was.t0)));
       const { at: _at, transition, scene: other, ...given } = c, set = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)), key = `${i}/${pieces.length}`;
       if (other) { const o = sceneOf(style, other); pieces.push({ t0: t, scene: o.scene, params: { ...o.params, mood: params.mood, sounds: [...pinned.sounds, ...o.params.sounds] }, transition, key }); }
-      else pieces.push({ t0: t, scene, params: { ...pinned, ...(set.camera || set.frame ? { camera: [], frame: undefined, on: undefined } : {}), ...(set.camera || set.frame || set.still ? {} : { reframe: pieces.length }), fresh: Object.keys(set), ...set }, transition, key });
+      else { pieces.push({ t0: t, scene, params: { ...pinned, ...carry, ...(set.camera || set.frame ? { camera: [], frame: undefined, on: undefined } : {}), ...(set.camera || set.frame || set.still ? {} : { reframe: pieces.length }), fresh: Object.keys(set), ...set }, transition, key }); const { frame: _f, on: _o, camera: _c, still: _s, focus: _x, ...stays } = set as any; carry = { ...carry, ...stays }; }
     }
+    pieces = pieces.map((p) => ({ ...p, params: punctual(p.params, words, cueAt(0, dur)) }));
     // 2. shots that direct themselves
     if (!plain) pieces = pieces.flatMap((p, k): Piece[] => {
       if (!p.scene.enliven) return [p];

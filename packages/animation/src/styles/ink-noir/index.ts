@@ -23,8 +23,9 @@ export const inkNoir: StyleDef = {
 - Draw what the story needs and the prop list lacks with \`sketches\`: a few filled shapes read better than many lines.
 - Colour is rare: accent red only for what matters.
 - Moods drive the music: calm, uneasy, dread (heartbeat), panic (pulse), sorrow, silence. Drop to silence just before a scare.
-- The strip below the captions dresses itself (mist, and candles, briars, graves or water, chosen per video). Place nothing you need there.
+- The strip below the captions dresses itself (mist, and often ground, boards, candles, papers, roots, railings, water or nothing, by place and episode). Place nothing you need there.
 - Lettering on props is kept whole: the camera eases out or across rather than cut it. Leave room anyway: signs and labelled buildings belong near x 30..65.
+- Lettering and speech never cover a face: they move aside or shrink, and you are told when there is no room. Somebody who vanishes or walks out on a quoted word is gone by the end of it. A person who travels in or on something \`rides\` its id and is not given moves of their own.
 - Never ask for strobing. Lightning strikes closer than half a second are merged into one.
 - \`transition\`: cut most of the time; bleed for a change of place; blackout for lost time; smash (a short soft swell of light) for a shock; iris for old-story chapters.`,
   scenes, moods: MOODS, cast: inkCast, music, overlay: paperOverlay,

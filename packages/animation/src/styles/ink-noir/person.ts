@@ -90,9 +90,13 @@ export const drawHeld = (g: G, item: PersonLook["holding"], h: P, S: number, o: 
   });
 };
 
+const HOLD = { umbrella: [38, 128], candle: [34, 96], torch: [58, 86], lantern: [46, 74], letter: [30, 104], book: [30, 104], phone: [30, 118] } as Record<string, P>;
+const bones = (look: PersonLook, st: Pick<ItemState, "from" | "pose" | "mix">, t: number, seed: number) => solve(st.from, st.pose, st.mix, t + (hash(seed) % 100) / 10, HUMAN, ["stand", "walk", "sneak", "run", "sit"].includes(st.pose) ? HOLD[look.holding] : undefined);
+/** Where the face is, as parts of the height from the feet, facing right. */
+export const personFace = (look: PersonLook, st: Pick<ItemState, "from" | "pose" | "mix">, t: number, seed: number) => { const [x, y] = bones(look, st, t, seed).head; return { x, y, w: 0.168, h: 0.182 }; };
 /** Full figure, feet at 0,0, facing right (caller mirrors). S is standing height in pixels. Returns where light would come from if it is held. */
 export const drawPerson = (g: G, look: PersonLook, st: Pick<ItemState, "from" | "pose" | "mix" | "feel" | "dir">, S: number, o: { t: number; b: number; th: Theme; seed: number; rim: string; side: number; talk?: number }): P => {
-  const { t, b, th, seed } = o, k = solve(st.from, st.pose, st.mix, t + (hash(seed) % 100) / 10, HUMAN, ["stand", "walk", "sneak", "run", "sit"].includes(st.pose) ? ({ umbrella: [38, 128], candle: [34, 96], torch: [58, 86], lantern: [46, 74], letter: [30, 104], book: [30, 104], phone: [30, 118] } as Record<string, P>)[look.holding] : undefined), U = (p: P): P => [p[0] * S, p[1] * S];
+  const { t, b, th, seed } = o, k = bones(look, st, t, seed), U = (p: P): P => [p[0] * S, p[1] * S];
   const wide = { thin: 0.82, average: 1, stout: 1.42 }[look.build], front = st.dir === "viewer" || st.dir === "away", sh = (front ? 0.105 : 0.07) * wide * S, hipW = (front ? 0.075 : 0.062) * wide * S;
   const pale = look.outfit === "nightgown" || look.outfit === "shroud", cloth = tone(th, pale ? 0.8 : look.shade * 0.55), limb = tone(th, pale ? 0.72 : look.shade * 0.35), skin = tone(th, 0.86);
   const hip = U(k.hip), chest = U(k.chest), head = U(k.head), R = 0.07 * S, ax = Math.sin(k.lean), ay = -Math.cos(k.lean), nx = -ay, ny = ax; // body axis (up) and its normal (forward)

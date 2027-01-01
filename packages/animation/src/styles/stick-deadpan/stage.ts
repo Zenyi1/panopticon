@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { framing, type Directions } from "../../engine/direct.ts";
-import { actAt, actionTimes, cameraParams, checkStage, FEELS, itemBase, keepReadable, lens, MARGIN, project, type ItemState, type Readable } from "../../engine/acting.ts";
+import { actAt, actionTimes, cameraParams, carriers, seated, checkStage, FEELS, itemBase, keepReadable, lens, MARGIN, onScreen, project, ride, type ItemState, type Readable } from "../../engine/acting.ts";
+import { faceIn, faceLost, freePlace, keepFace, moments, roomFor, TOO_MUCH, upTogether, shared as overlap, type Box, type Face } from "../../engine/faces.ts";
 import { canvas, fit, font, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
 import { clamp, ease, hash, ramp, rng, type P } from "../../engine/math.ts";
 import { ellipse, parseSvgPath, spline } from "../../engine/paths.ts";
@@ -8,8 +9,8 @@ import { PROPS, propOf } from "../../engine/props.ts";
 import { POSES } from "../../engine/rig.ts";
 import { at, flag, list, named, num, one, optAt, optNum, optText, svgPath, text } from "../../engine/schema.ts";
 import type { SceneCtx, Sfx, SoundCtx, Theme } from "../../engine/style.ts";
-import { drawFigure, drawThing, figureLook, mini, seedOf } from "./figure.ts";
-import { arrow, bubble, bubbleBox, col, COLOURS, lump, marker, shape, step, wob, write } from "./pen.ts";
+import { drawFigure, drawThing, figureFace, figureLook, mini, seedOf } from "./figure.ts";
+import { arrow, bubble, bubbleSize, col, COLOURS, lump, marker, shape, step, wob, write } from "./pen.ts";
 
 /** Sets: sky colour, ground colour, then things standing about: [prop, x %, height in people, 0 far .. 1 near]. */
 type Thing = [string, number, number, number];
@@ -58,35 +59,49 @@ export const hOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === "crow
 const depth = { back: 0.88, mid: 1, front: 1.15 };
 /** Where everything stands at a moment, and a camera that keeps lettering whole. */
 export const blocking = (c: SceneCtx<SP & Record<string, unknown>>, t: number) => {
-  const p = c.params, cue = (a: any) => c.cue(a), items: Any[] = [...p.sketches, ...p.props, ...p.actors];
-  const st = items.map((it, i) => actAt({ ...it, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "standing" in it ? it.standing : 0 }, step(t) + 0.04, cue, hash(c.seed, i)));
+  const p = c.params, cue = (a: any) => c.cue(a), given: Any[] = [...p.sketches, ...p.props, ...p.actors], lead = carriers(given), items: Any[] = lead.some((j) => j >= 0) ? given.map((it, i) => (lead[i]! >= 0 ? { ...it, layer: given[lead[i]!]!.layer, over: it.layer === "front" && !seated(given[lead[i]!]) ? 1 : seated(given[lead[i]!]) ? -1 : 0 } : it)) : given;
+  const st = items.map((it, i) => actAt({ ...it, carried: lead[i]! >= 0, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "standing" in it ? it.standing : 0 }, step(t) + 0.04, cue, hash(c.seed, i)));
+  ride(items, st, lead, hOf as any);
   const find = (id: string) => { const i = items.findIndex((x) => x.id === id); return i < 0 ? null : st[i]!; }, readable: Readable[] = [], actors: Readable[] = [];
   items.forEach((it, i) => { const q = st[i]!, h = hOf(it, q), base = { x: X(q.x), depth: depth[it.layer], alpha: q.alpha * (1 - q.clip) }; if ("prop" in it && it.label) { const z = Math.min(60, h * 0.24); readable.push({ ...base, y: Y(q.y) - h * (it.prop === "sign" ? 0.72 : 0.48), w: Math.min(Math.max(120, h * 0.86), it.label.length * z * 0.58), h: z * 1.3, name: `the label "${it.label}" on ${it.prop}` }); } else if ("kind" in it && it.kind === "figure") actors.push({ ...base, y: Y(q.y) - h / 2, w: h * 0.34, h, name: `figure "${it.id ?? it.name ?? i + 1}"` }); });
   if (p.shaken && p.onItem !== undefined && st[p.onItem]) st[p.onItem]!.x += Math.sin(t * 40) * 0.4;
   if (p.turned && p.onItem !== undefined && st[p.onItem]) { st[p.onItem]!.dir = "viewer"; st[p.onItem]!.say = null; }
-  const { cam, near } = framing(c as any, items, st, t, find, { frame: p.frame, height: hOf as any, letters: p.labels, drift: "in" });
-  return { items, st, find, readable, actors, cam: near ? cam : keepReadable(cam, readable) };
+  const tt = step(t), facesOf = (i: number, whole: boolean): Face[] => {
+    const it = items[i]!, q = whole ? { ...st[i]!, scale: st[i]!.size, alpha: 1, clip: 0 } : st[i]!, o = { i, depth: depth[it.layer] }; if (!("kind" in it) || q.alpha * (1 - q.clip) < 0.02) return [];
+    if (it.kind === "crowd") { const h = hOf(it, q), rows = Math.ceil(it.count / 12); return it.standing > 0 ? [{ ...o, name: "", x: X(q.x), y: Y(q.y) - h * (0.78 + (rows - 1) * 0.15), w: X(it.width) * Math.min(1, it.count / 12) + h * 0.3, h: h * (0.36 + (rows - 1) * 0.3), alpha: q.alpha }] : []; }
+    const h = PERSON * q.scale, f = figureFace(it as any, q, tt, seedOf(it as any, 1)); return [{ ...o, ...faceIn(q, h, { x: f.x * h, y: f.y * h, w: f.w * h, h: f.h * h }, 0.08), name: `figure "${it.id ?? it.name ?? i + 1}"` }];
+  }, faces = items.flatMap((_, i) => facesOf(i, false)), faceOf = (i: number) => (items[i] ? facesOf(i, true).find((f) => f.name) : undefined);
+  const shot = framing(c as any, items, st, t, find, { frame: p.frame, face: faceOf, lead, height: hOf as any, letters: p.labels, drift: "in" });
+  let cam = { ...(shot.near ? shot.cam : keepReadable(shot.cam, readable)) }; const free = !p.frame && !p.camera.length && !p.spot, main = p.frame || free ? faceOf(shot.i) : undefined; // the script's own camera is left alone
+  if (p.frame && main) cam = keepFace(cam, main, roomFor(upTogether(c, p.labels, given))); else if (p.frame && st[shot.i] && !("kind" in items[shot.i]!)) { const q = st[shot.i]!, h = hOf(items[shot.i]!, { ...q, scale: q.size }); cam = keepFace(cam, { x: X(q.x), y: Y(q.y) - h / 2, w: h * 0.9, h: h * 0.9, depth: depth[items[shot.i]!.layer], alpha: q.alpha, name: "" }); } else if (free) for (const f of faces.filter((q) => q.name)) cam = keepFace(cam, f);
+  return { items, st, find, readable, actors, faces, main, star: p.frame && main ? shot.i : -1, lead, cam };
 };
-interface Box { x0: number; x1: number; y0: number; y1: number }
-const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
 const crosses = (a: P, b: P, q: Box) => { let n = 0; for (let i = 1; i < 12; i++) { const x = a[0] + ((b[0] - a[0]) * i) / 12, y = a[1] + ((b[1] - a[1]) * i) / 12; if (x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1) n++; } return n / 11; };
 const tail = (x: number, y: number, w: number, h: number, tip: P): P => (Math.abs(tip[0] - x) > w / 2 + 40 ? [x + Math.sign(tip[0] - x) * (w / 2 + 18), y] : [x, y + Math.sign(tip[1] - y) * (h / 2 + 12)]);
-/** Labels keep the place they were given unless it is taken: by a speech bubble, a face, another label or another label's arrow. Then they move to the nearest free one. */
-const layLabels = (c: SceneCtx<SP & Record<string, unknown>>) => c.memo(`labels${c.params.frame ?? ""}${c.params.onItem ?? ""}${c.params.spot ?? ""}:${c.cue("@0").toFixed(2)}`, () => {
-  const { g, params: p } = c, L = p.labels.map((l, i) => ({ l, i, s: c.cue(l.at), e: l.until === undefined ? c.dur + 9 : c.cue(l.until) })), placed: { x: number; y: number; box: Box; tip: P | null; a: P | null; s: number; e: number; crowded: number }[] = [];
-  const says: { box: Box; s: number; e: number }[] = []; const end = blocking(c, c.dur); end.items.forEach((it, i) => it.actions.forEach((a: any) => { if (a.do !== "say") return; const s = c.cue(a.at), v = blocking(c, clamp(s + 0.3, 0, c.dur)), q = v.st[i]!, [bx, by] = project(v.cam, 1, X(q.x) + q.flip * 20, Y(q.y) - hOf(it, q)); says.push({ box: bubbleBox(g, a.text, [clamp(bx, 120, W - 160), Math.max(330, by)]), s, e: s + a.dur }); }));
+interface Said { x: number; y: number; size: number; box: Box; s: number; e: number; hit: number; text: string }
+/** Labels and speech bubbles keep the place they were given unless it is taken: by a face that is or comes there while they are up, by each other, or by another label's arrow. Then they move to the nearest free one, or shrink, and stay put. */
+export const layText = (c: Pick<SceneCtx<SP & Record<string, unknown>>, "params" | "dur" | "seed" | "cue" | "memo">) => c.memo(`labels${c.params.frame ?? ""}${c.params.onItem ?? ""}${c.params.spot ?? ""}${c.params.settle ?? ""}:${c.cue("@0").toFixed(2)}`, () => {
+  const p = c.params, g = canvas(4, 4).g, L = p.labels.map((l, i) => ({ l, i, s: c.cue(l.at), e: l.until === undefined ? c.dur + 9 : c.cue(l.until) })), placed: { x: number; y: number; z: number; box: Box; tip: P | null; a: P | null; s: number; e: number; crowded: number }[] = [], says = new Map<string, Said>();
+  const talk = [...p.sketches, ...p.props, ...p.actors].flatMap((it, i) => it.actions.filter((a: any) => a.do === "say").map((a: any) => ({ i, a, s: c.cue(a.at), e: c.cue(a.at) + a.dur }))).filter((q) => q.e > 0 && q.s < c.dur); if (!L.length && !talk.length) return { placed, says };
+  const views = moments(0, c.dur).map((t) => { const v = blocking(c as any, t); return { t, boxes: v.faces.filter((f) => f.alpha > 0.1).map((f): Box => onScreen(v.cam, f)) }; }), facing = (a: number, b: number) => views.filter((q) => q.t > a - 0.21 && q.t < b + 0.21).map((q) => q.boxes), during = <T extends { s: number; e: number }>(a: Iterable<T>, s: number, e: number) => [...a].filter((q) => q.s < e && q.e > s);
+  for (const { i, a, s, e } of talk) { const v = blocking(c as any, clamp(s + 0.3, 0, c.dur)), q = v.st[i]!, [bx, by] = project(v.cam, 1, X(q.x) + q.flip * 20, Y(q.y) - hOf(v.items[i]!, q)), ways = [66, 56, 46].map((z) => ({ z, ...bubbleSize(g, a.text, [clamp(bx, 120, W - 160), Math.max(330, by)], z) })), at = freePlace(ways[0]!.x, ways[0]!.y, ways.map((m, k) => ({ w: m.w, h: m.h, cost: k * 90 })), [...facing(s, e).flat(), ...during(says.values(), s, e).map((m) => m.box)], { pad: 0 }), m = ways[at.k]!; says.set(`${i}:${a.text}`, { x: at.x, y: at.y, size: m.z, box: { x0: at.x - m.w / 2, x1: at.x + m.w / 2, y0: at.y - m.h / 2, y1: at.y + m.h / 2 }, s, e, hit: at.hit, text: a.text }); }
   for (const { l, s, e } of L) {
-    const v = blocking(c, clamp(s + 0.4, 0, c.dur)), x = X(l.x), y = Y(l.y), f = fit(g, "MaliB", l.text, Math.min(x - 40, W - 70 - x) * 2, Y(l.size) * 1.12 * 3 + 2, Y(l.size), 22, 1.12); g.font = font("MaliB", f.size); const w = Math.max(...f.lines.map((q) => g.measureText(q).width)), h = f.lines.length * f.lh, with_ = <T extends { s: number; e: number }>(a: T[]) => a.filter((q) => q.s < e && q.e > s);
+    const v = blocking(c as any, clamp(s + 0.4, 0, c.dur)), x = X(l.x), y = Y(l.y), faces = facing(Math.max(0, s), e), seen = e > 0 && s < c.dur;
     const wi = l.to ? v.items.findIndex((q) => q.id === l.to) : -1, who = v.st[wi], tip: P | null = who ? project(v.cam, depth[v.items[wi]!.layer], X(who.x), Y(who.y) - hOf(v.items[wi]!, who) * 0.62) : l.toX !== undefined || l.toY !== undefined ? project(v.cam, 1, X(l.toX ?? l.x), Y(l.toY ?? l.y)) : null;
-    const faces = v.items.flatMap((it, k): Box[] => { const q = v.st[k]!; if (!("kind" in it) || it.kind !== "figure" || q.alpha < 0.5) return []; const hh = hOf(it, q), [cx, cy] = project(v.cam, depth[it.layer], X(q.x), Y(q.y) - hh * 0.84), [, top] = project(v.cam, depth[it.layer], X(q.x), Y(q.y) - hh), r = Math.max(30, cy - top); return [{ x0: cx - r, x1: cx + r, y0: cy - r, y1: cy + r }]; });
-    const cost = (X0: number, Y0: number) => { const box = { x0: X0 - w / 2 - 14, x1: X0 + w / 2 + 14, y0: Y0 - h / 2 - 6, y1: Y0 + h / 2 + 6 }, area = (w + 28) * (h + 12), a = tip ? tail(X0, Y0, w, h, tip) : null; let hit = 0; for (const q of with_(says)) hit += overlap(box, q.box) / area + (a && tip ? crosses(a, tip, q.box) * 0.4 : 0); for (const q of with_(placed)) hit += overlap(box, q.box) / area + (q.a && q.tip ? crosses(q.a, q.tip, box) : 0) + (a && tip ? crosses(a, tip, q.box) : 0); for (const q of faces) hit += (overlap(box, q) / area) * 0.9; return { hit, box, a }; };
-    let best = { k: Infinity, x, y, ...cost(x, y) }; if (best.hit < 0.04) best.k = 0;
-    if (best.k) for (const dy of [0, -5, 5, -10, 10, -16, 16, -24, 24, -34, 34]) for (const dx of [0, -8, 8, -17, 17, -28, 28, -40, 40]) { const nx = clamp(x + X(dx), w / 2 + 50, W - 90 - w / 2), ny = clamp(y + Y(dy), h / 2 + 90, Y(62) - h / 2), q = cost(nx, ny), k = q.hit * 30 + Math.hypot(nx - x, ny - y) / 400; if (k < best.k) best = { k, x: nx, y: ny, ...q }; }
-    placed.push({ x: best.x, y: best.y, box: best.box, tip, a: best.a, s, e, crowded: best.hit });
+    let best = { k: Infinity, x, y, z: 1, hit: 0, box: { x0: 0, x1: 0, y0: 0, y1: 0 } as Box, a: null as P | null };
+    for (const z of [1, 0.8, 0.64]) {
+      if (z < 1 && (best.hit < 0.01 || Y(l.size) * z < 40)) break;
+      const f = fit(g, "MaliB", l.text, Math.min(x - 40, W - 70 - x) * 2, Y(l.size) * z * 1.12 * 3 + 2, Y(l.size) * z, 22, 1.12); g.font = font("MaliB", f.size); const w = Math.max(...f.lines.map((q) => g.measureText(q).width)), h = f.lines.length * f.lh;
+      const cost = (X0: number, Y0: number) => { const box = { x0: X0 - w / 2 - 14, x1: X0 + w / 2 + 14, y0: Y0 - h / 2 - 6, y1: Y0 + h / 2 + 6 }, area = (w + 28) * (h + 12), a = tip ? tail(X0, Y0, w, h, tip) : null; let hit = 0, face = 0; for (const q of during(says.values(), s, e)) hit += overlap(box, q.box) / area + (a && tip ? crosses(a, tip, q.box) * 0.4 : 0); for (const q of during(placed, s, e)) hit += overlap(box, q.box) / area + (q.a && q.tip ? crosses(q.a, q.tip, box) : 0) + (a && tip ? crosses(a, tip, q.box) : 0); for (const now of faces) { let n = 0; for (const q of now) n += overlap(box, q) / Math.min(area, (q.x1 - q.x0) * (q.y1 - q.y0)); face = Math.max(face, n); } return { hit: hit + (face > 0 ? 0.05 + face * 1.5 : 0), box, a }; };
+      const from = cost(x, y); if (z === 1) { best = { k: from.hit < 0.04 ? 0 : Infinity, x, y, z, ...from }; if (!best.k || !seen) break; }
+      for (const dy of [0, -5, 5, -10, 10, -16, 16, -24, 24, -34, 34, -44, 44]) for (const dx of [0, -8, 8, -17, 17, -28, 28, -40, 40]) { const nx = clamp(x + X(dx), w / 2 + 50, W - 90 - w / 2), ny = clamp(y + Y(dy), h / 2 + 90, Y(62) - h / 2), q = cost(nx, ny), k = q.hit * 30 + Math.hypot(nx - x, ny - y) / 400 + (1 - z) * 2; if (k < best.k) best = { k, x: nx, y: ny, z, ...q }; }
+    }
+    placed.push({ x: best.x, y: best.y, z: best.z, box: best.box, tip, a: best.a, s, e, crowded: seen ? best.hit : 0 });
   }
-  return placed;
+  return { placed, says };
 });
-export const checkStick = (c: SceneCtx<SP & Record<string, unknown>>): string[] => [...checkStage((t) => blocking(c, t), c.dur), ...layLabels(c).flatMap((q, i) => (q.crowded > 0.22 ? [`the label "${c.params.labels[i]!.text}" has no free place: it collides with a speech bubble, a face, another label or an arrow; move it, shorten it, or give it a later at or an until`] : []))];
+const lost = (c: SceneCtx<SP & Record<string, unknown>>): string[] => { const v = moments(0, c.dur, Math.max(0.2, c.dur / 8)).map((t) => blocking(c, t)).filter((q) => q.main && q.main.alpha > 0.9 && q.main.x > W * 0.08 && q.main.x < W * 0.92), bad = v.filter((q) => faceLost(q.cam, q.main!) > 0.4); return v.length && bad.length > v.length * 0.6 ? [`the face of ${bad[0]!.main!.name} is out of the picture; give it a smaller scale or stand it lower`] : []; };
+export const checkStick = (c: SceneCtx<SP & Record<string, unknown>>): string[] => { const { placed, says } = layText(c); return [...checkStage((t) => blocking(c, t), c.dur, !!c.params.frame), ...placed.flatMap((q, i) => (q.crowded > 0.22 ? [`the label "${c.params.labels[i]!.text}" has no free place: it collides with a speech bubble, a face, another label or an arrow; move it, shorten it, or give it a later at or an until`] : [])), ...[...says.values()].flatMap((q) => (q.hit > TOO_MUCH ? [`there is no room for the speech bubble "${q.text}" without covering a face; shorten it, or use a wider frame`] : [])), ...lost(c)]; };
 export const STIRS = ["passer", "goose", "plop", "birds", "roll"] as const;
 /** Somebody else's business, going on behind the history. */
 const drawStir = (c: SceneCtx<any>, k: Stir, u: number) => {
@@ -99,10 +114,10 @@ const drawStir = (c: SceneCtx<any>, k: Stir, u: number) => {
 };
 const stirSfx = { passer: "footsteps", goose: "honk", plop: "thud", birds: "squeak", roll: "slide" } as const;
 export const drawStage = (c: SceneCtx<SP & Record<string, unknown>>) => {
-  const { g, params: p, theme: th, seed } = c, t = c.t, tt = step(t), b = wob(t), { items, st, find, cam } = blocking(c, t);
+  const { g, params: p, theme: th, seed } = c, t = c.t, tt = step(t), b = wob(t), { items, st, find, cam, star } = blocking(c, t), { placed: laid, says } = layText(c);
   setting(c, p.setting, (q) => lens(q, cam, 0.75, t, seed));
   for (const k of p.stirs ?? []) drawStir(c, k, t - c.cue(k.at));
-  const L = { back: 0, mid: 1, front: 2 }, order = items.map((_, i) => i).sort((a, q) => L[items[a]!.layer] - L[items[q]!.layer] || st[a]!.y - st[q]!.y);
+  const L = { back: 0, mid: 1, front: 2 }, order = items.map((_, i) => i).sort((a, q) => L[items[a]!.layer] - L[items[q]!.layer] || ((items[a] as any).over ?? 0) - ((items[q] as any).over ?? 0) || Number(a === star) - Number(q === star) || st[a]!.y - st[q]!.y);
   for (const i of order) {
     const it = items[i]!, s = st[i]!, h = hOf(it, s); if (s.alpha <= 0.02) continue;
     saved(g, () => {
@@ -114,22 +129,23 @@ export const drawStage = (c: SceneCtx<SP & Record<string, unknown>>) => {
       else { saved(g, () => { g.scale(s.flip, 1); drawFigure(g, it as any, s, PERSON * s.scale, { t: tt, b, th, seed: seedOf(it as any, 1), talk: !!s.say }); }); if (it.name) write(g, it.name, 0, 44, { size: 46, max: 330, lines: 1, th }); }
     });
   }
-  for (const i of order) { const s = st[i]!; if (!s.say) continue; const [bx, by] = project(cam, 1, X(s.x) + s.flip * 20, Y(s.y) - hOf(items[i]!, s)); bubble(g, s.say.text, [Math.min(W - 160, Math.max(120, bx)), Math.max(330, by)], s.say.p > 0 ? 1 : 0, th, b, i); }
-  const laid = p.labels.length ? layLabels(c) : [];
+  for (const i of order) { const s = st[i]!; if (!s.say) continue; const [bx, by] = project(cam, 1, X(s.x) + s.flip * 20, Y(s.y) - hOf(items[i]!, s)); bubble(g, s.say.text, [Math.min(W - 160, Math.max(120, bx)), Math.max(330, by)], s.say.p > 0 ? 1 : 0, th, b, i, says.get(`${i}:${s.say.text}`)); }
+  const blocked = p.labels.length ? blocking(c, t).faces.filter((f) => f.name && f.alpha > 0.5).map((f) => onScreen(cam, f)) : [];
   p.labels.forEach((l, i) => {
-    const s = c.cue(l.at), e = l.until === undefined ? c.dur + 9 : c.cue(l.until); if (t < s || t > e) return; const sz = Y(l.size), wi = l.to ? items.findIndex((q) => q.id === l.to) : -1, who = st[wi], { x, y } = laid[i]!, room = Math.min(X(l.x) - 40, W - 70 - X(l.x)) * 2;
-    const tip: P | null = who ? project(cam, depth[items[wi]!.layer], X(who.x), Y(who.y) - hOf(items[wi]!, who) * 0.62) : l.toX !== undefined || l.toY !== undefined ? project(cam, 1, X(l.toX ?? l.x), Y(l.toY ?? l.y)) : null, m = write(g, l.text, x, y, { size: sz, max: room, lines: 3, color: col(th, l.colour), th, p: ramp(t, s, Math.min(0.5, l.text.length * 0.03)) });
+    const s = c.cue(l.at), e = l.until === undefined ? c.dur + 9 : c.cue(l.until); if (t < s || t > e) return; const big = Y(l.size), wi = l.to ? items.findIndex((q) => q.id === l.to) : -1, who = st[wi], { x, y, z } = laid[i]!, room = Math.min(X(l.x) - 40, W - 70 - X(l.x)) * 2;
+    const tip: P | null = who ? project(cam, depth[items[wi]!.layer], X(who.x), Y(who.y) - hOf(items[wi]!, who) * 0.62) : l.toX !== undefined || l.toY !== undefined ? project(cam, 1, X(l.toX ?? l.x), Y(l.toY ?? l.y)) : null, m = write(g, l.text, x, y, { size: big * z, max: room, lines: 3, color: col(th, l.colour), th, p: ramp(t, s, Math.min(0.5, l.text.length * 0.03)) });
     if (tip && tip[0] > 0 && tip[0] < W && tip[1] > 0 && tip[1] < H * 0.66) { const a = tail(x, y, m.w, m.h, tip), d = Math.hypot(tip[0] - a[0], tip[1] - a[1]) || 1, ux = (tip[0] - a[0]) / d, uy = (tip[1] - a[1]) / d; let stop = Math.max(0.3, 1 - 60 / d);
       // an arrow points at a person, not through their face
-      for (const [k, it] of items.entries()) { const q = st[k]!; if (!("kind" in it) || it.kind !== "figure" || q.alpha < 0.5) continue; const hh = hOf(it, q), z = depth[it.layer], [fx, fy] = project(cam, z, X(q.x), Y(q.y) - hh * 0.84), [, top] = project(cam, z, X(q.x), Y(q.y) - hh), r = (fy - top) * 1.05 + 10, along = (fx - a[0]) * ux + (fy - a[1]) * uy, off = Math.abs((fx - a[0]) * uy - (fy - a[1]) * ux); if (along > 0 && off < r) { const s0 = (along - Math.sqrt(r * r - off * off)) / d; stop = Math.min(stop, s0); } } if (stop * d > 46) arrow(g, a, [a[0] + (tip[0] - a[0]) * stop, a[1] + (tip[1] - a[1]) * stop], { color: col(th, l.colour), w: 7, seed: i, b, p: ramp(t, s + 0.3, 0.25), bend: (tip[0] > x ? 1 : -1) * 0.14 }); }
+      for (const q of blocked) { const fx = (q.x0 + q.x1) / 2, fy = (q.y0 + q.y1) / 2, r = ((q.y1 - q.y0) / 2) * 1.05 + 10, along = (fx - a[0]) * ux + (fy - a[1]) * uy, off = Math.abs((fx - a[0]) * uy - (fy - a[1]) * ux); if (along > 0 && off < r) { const s0 = (along - Math.sqrt(r * r - off * off)) / d; stop = Math.min(stop, s0); } } if (stop * d > 46) arrow(g, a, [a[0] + (tip[0] - a[0]) * stop, a[1] + (tip[1] - a[1]) * stop], { color: col(th, l.colour), w: 7, seed: i, b, p: ramp(t, s + 0.3, 0.25), bend: (tip[0] > x ? 1 : -1) * 0.14 }); }
     if (l.crossOutAt !== undefined) marker(g, [[x - m.w / 2 - 14, y + 8], [x + m.w / 2 + 14, y - 8]], { color: col(th, "red"), w: 12, seed: i, p: ramp(t, c.cue(l.crossOutAt), 0.2) });
   });
 };
 export const stageSounds = (c: SoundCtx<SP & Record<string, unknown>>): Sfx[] => {
   const p = c.params, out: Sfx[] = p.labels.map((l) => ({ at: c.cue(l.at), id: "pencil", gain: 0.6 }));
+  const whole = [...p.sketches, ...p.props, ...p.actors], flown = new Set<unknown>(carriers(whole).flatMap((j, i) => (j >= 0 ? [whole[i]] : [])));
   for (const it of [...p.actors, ...p.props, ...p.sketches]) for (const { t, a } of actionTimes([it], (x) => c.cue(x))) {
     const id = ({ appear: a.how === "drop" ? "thud" : a.how === "pop" ? "pop" : a.how === "left" || a.how === "right" ? "whoosh" : "paper", topple: "thud", jump: "boing", say: "tap", scale: "slide", shake: "static" } as Record<string, string>)[a.do]; if (id) out.push({ at: t + (a.do === "topple" || a.how === "drop" ? a.dur * 0.36 : 0), id, gain: 0.7 });
-    if (a.do === "move" && a.gait !== "glide") out.push({ at: t, id: "footsteps", gain: 0.4 });
+    if (a.do === "move" && a.gait !== "glide" && !flown.has(it)) out.push({ at: t, id: "footsteps", gain: 0.4 });
   }
   for (const s of p.stirs ?? []) out.push({ at: c.cue(s.at) + (s.kind === "plop" ? 0.3 : 0), id: stirSfx[s.kind], gain: 0.45 });
   return out.slice(0, 40);

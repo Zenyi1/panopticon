@@ -115,6 +115,8 @@ export const drawFigure = (g: G, look: Look, st: { from: PoseName; pose: PoseNam
 };
 /** Where along its height a thing is held: 0 at the bottom, 1 at the top. */
 const GRIP: Record<string, number> = { umbrella: 0.1, sword: 0.12, axe: 0.25, flag: 0.3, lantern: 0.95, bucket: 0.95, suitcase: 0.95, bell: 0.95, balloon: 0.02, candle: 0.2, tulip: 0.2, knife: 0.2 };
+/** Where the face is, as parts of the height `PERSON * scale` from the feet, facing right. */
+export const figureFace = (look: Look, st: Pick<ItemState, "from" | "pose" | "mix">, t: number, seed: number) => { const p = SHAPE[look.body], [x, y] = solve(st.from, st.pose, st.mix > 0.5 ? 1 : 0, t + (seed % 9), p, look.holding && ["stand", "walk", "run"].includes(st.pose) ? [40, 100] : undefined).head; return { x, y, w: p.head * 2.06, h: p.head * 2.1 }; };
 /** Tiny people for crowds: a head, a line and two legs. */
 export const mini = (g: G, x: number, y: number, h: number, o: { color: string; t: number; seed: number; th: Theme; down?: number; arm?: boolean }) => saved(g, () => {
   const j = o.down ? 0 : Math.max(0, noise(o.t * 5, o.seed)) * h * 0.06; g.translate(x, y - j); if (o.down) g.rotate(o.down * (o.seed % 2 ? 1.5 : -1.5)); const w = Math.max(2.5, h * 0.04), s = noise(o.t * 3, o.seed) * h * 0.03;

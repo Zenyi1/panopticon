@@ -1,5 +1,6 @@
 import { camAt, frameCam, type Cam, type Frame, type ItemState } from "./acting.ts";
 import { H, W, X, Y } from "./canvas.ts";
+import type { Face } from "./faces.ts";
 import { clamp, hash, type Rng } from "./math.ts";
 import { QUIET } from "./frames.ts";
 import type { DirectCtx, Directed } from "./style.ts";
@@ -57,14 +58,15 @@ export const cover = (o: Coverage, a: number, b: number, after: { target: number
 export interface Directions { /** frame this item */ onItem?: number; /** look at a part of the set */ spot?: number; settle?: number; shaken?: boolean }
 const DEPTH = { back: 0.82, mid: 1, front: 1.18 } as Record<string, number>;
 /** The camera of a stage: framed on someone, on a part of the set, or as the script moves it. */
-export const framing = (c: { params: any; dur: number; seed: number; cue(a: any): number }, items: any[], st: ItemState[], t: number, find: (id: string) => ItemState | null, o: { frame?: Frame; i?: number; height(it: any, s: ItemState): number; letters: { at: any; until?: any }[]; broad?(it: any): boolean; drift?: string }): { cam: Cam; near: boolean } => {
+export const framing = (c: { params: any; dur: number; seed: number; cue(a: any): number }, items: any[], st: ItemState[], t: number, find: (id: string) => ItemState | null, o: { frame?: Frame; i?: number; height(it: any, s: ItemState): number; letters: { at: any; until?: any }[]; broad?(it: any): boolean; drift?: string; /** the face of an item, in world pixels */ face?(i: number): Face | undefined; /** who is carried by what */ lead?: number[] }): { cam: Cam; near: boolean; i: number } => {
   const p = c.params, frame = o.frame; let i = o.i ?? p.onItem ?? (p.on ? items.findIndex((x) => x.id === p.on) : -1); if (i < 0) i = items.findIndex((x, k) => x.kind && x.kind !== "eyes" && st[k]!.alpha > 0.5); if (i < 0 && frame) i = items.findIndex((_, k) => st[k]!.alpha > 0.5);
-  const q = st[i], it = items[i], near = frame === "close" || frame === "extreme", size = it && q ? o.height(it, q) : 0, flat = it && !it.kind, beast = it?.kind === "creature"; let base: Cam | undefined;
+  if (o.lead && o.lead[i]! >= 0) { const j = o.lead[i]!; if (o.height(items[j], st[j]!) > o.height(items[i], st[i]!)) i = j; } // a passenger is shown with what carries them
+  const q = st[i], it = items[i], face = o.face?.(i), near = frame === "close" || frame === "extreme", size = it && q ? o.height(it, { ...q, scale: q.size ?? q.scale }) : 0, flat = it && !it.kind, beast = it?.kind === "creature"; let base: Cam | undefined;
   if (frame && it && q && size > 20) {
     const h = o.broad?.(it) ? size * 1.25 : size, zoom = flat ? clamp(Math.min((W * 0.74) / size, (H * 0.42) / size) * (it.strokes || !near ? 1 : 1.2), 1.04, 3) : undefined;
-    base = frameCam(frame, { x: X(q.x), y: Y(q.y), h, depth: DEPTH[it.layer]!, look: ((flat ? 0.5 : beast ? 0.62 : 0.88) * size) / h }, t, { zoom, ty: flat ? 0.38 : beast && !near ? 0.35 : undefined, low: o.letters.some((w) => t > c.cue(w.at) - 0.3 && (w.until === undefined || t < c.cue(w.until))), side: q.flip * (near ? -0.6 : -1) });
+    const toFace = near && face; base = frameCam(frame, { x: toFace ? face.x : X(q.x), y: Y(q.y), h, depth: DEPTH[it.layer]!, look: toFace ? (Y(q.y) - face.y) / h : ((flat ? 0.5 : beast ? 0.62 : 0.88) * size) / h }, t, { zoom, ty: flat ? 0.38 : beast && !near ? 0.35 : undefined, low: o.letters.some((w) => t > c.cue(w.at) - 0.3 && (w.until === undefined || t < c.cue(w.until))), side: q.flip * (near ? -0.6 : -1) });
   } else if (p.spot) { const k = (p.spot + hash(c.seed)) % 3; base = { x: [30, 66, 48][k]! + t * [2, -2, 0][k]!, y: [40, 47, 34][k]!, zoom: 1.5 + t * 0.07, tilt: [2, -2, 0][k]!, shake: 0 }; }
   const cam = camAt(p.camera, p.drift ?? o.drift, t, c.dur, (a) => c.cue(a), c.seed, find, base);
   if (!base && p.settle) cam.zoom += p.settle > 0 ? 0.1 + t * 0.03 : 0.16 * Math.exp(-t * 2); else if (!base && p.camera.length) cam.zoom += Math.min(0.1, t * 0.025);
-  return { cam, near };
+  return { cam, near, i };
 };

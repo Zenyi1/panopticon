@@ -14,7 +14,7 @@ export interface SceneCtx<P> {
   cue(at: At | undefined, fallback?: number): number;
   /** Compute once per shot (layouts, cached layers). */
   memo<T>(key: string, make: () => T): T;
-  /** place of the shot in the video, and a seed all its shots share */ index: number; videoSeed: number; /** what the style picked out of the whole script, such as its monster */ cast?: any;
+  /** place of the shot in the video, and a seed all its shots share */ index: number; videoSeed: number; /** id of the template drawing now */ template: string; /** what the style picked out of the whole script, such as its monster */ cast?: any;
   /** The shot `back` places earlier (1 = the one before), for results and framing that carry over. */
   prior(back: number): (Omit<SceneCtx<any>, "g"> & { template: string }) | undefined;
 }

@@ -23,7 +23,9 @@ export const CreatureSchema = named("Creature", z.strictObject({
 export type CreatureSpec = z.output<typeof CreatureSchema>;
 export interface Creature { body: (typeof BODIES)[number]; height: number; bulk: number; limbs: number; limbLength: number; head: (typeof HEADS)[number]; headSize: number; eyes: number; eyeSize: number; eyeStyle: (typeof EYES)[number]; mouth: (typeof MOUTHS)[number]; crown: (typeof CROWNS)[number]; skin: (typeof SKINS)[number]; hands: (typeof HANDS)[number]; extras: string[]; seed: number; name: string }
 
+const known = new WeakMap<object, Creature>();
 export const resolve = (s: CreatureSpec): Creature => {
+  const had = known.get(s); if (had) return had;
   const r = rng("creature", s.name.toLowerCase(), s.look ?? ""), body = s.body ?? r.pick(BODIES);
   const limbs: Record<string, [number, number]> = { gaunt: [2, 2], hulking: [2, 4], quadruped: [4, 4], serpent: [0, 0], spider: [6, 8], blob: [0, 5], wraith: [2, 2], rooted: [3, 6], bird: [2, 2], centipede: [8, 12] };
   const pick = { height: r.range(0.9, 1.25), bulk: r(), limbs: r.int(...limbs[body]!), limbLength: r.range(0.8, 1.25), head: r.pick(HEADS), headSize: r.range(0.8, 1.4), eyes: r.pick([1, 2, 2, 2, 3, 4, 6, 9]), eyeSize: r.range(0.7, 1.4), eyeStyle: r.pick(EYES), mouth: r.pick(MOUTHS), crown: r.pick(CROWNS), skin: r.pick(SKINS), hands: r.pick(HANDS) };
@@ -31,7 +33,7 @@ export const resolve = (s: CreatureSpec): Creature => {
   const out = { ...pick, body, extras, name: s.name, seed: hash("look", s.name.toLowerCase(), s.look ?? "") % 100000 } as Creature;
   for (const k of Object.keys(pick) as (keyof typeof pick)[]) if (s[k] !== undefined) (out as any)[k] = s[k];
   out.limbs = Math.round(out.limbs); out.eyes = Math.round(out.eyes);
-  return out;
+  known.set(s, out); return out;
 };
 
 interface Mood { /** seconds */ t: number; b: number; /** 0 calm .. 1 attacking */ rage: number; moving: boolean; theme: Theme }
@@ -172,6 +174,13 @@ export const drawHead = (g: G, c: Creature, R: number, m: Mood, on: "shape" | "f
 };
 const mix2 = (th: Theme) => th.lamp!;
 
+/** Left, right, top and bottom of each kind of head, in head radii. */
+const SPAN: Record<Creature["head"], [number, number, number, number]> = { none: [1.3, 1.3, 1.25, 1.1], round: [1.06, 1.06, 1.12, 1.12], skull: [1.02, 1.02, 1.12, 1.1], "stag-skull": [0.78, 0.78, 1, 1.75], "bird-skull": [0.9, 2.3, 0.95, 0.85], long: [0.68, 0.68, 1.5, 1.45], mask: [0.86, 0.86, 1.15, 1.28], lantern: [0.9, 0.9, 1.48, 0.95], bell: [1.1, 1.1, 1.02, 1], moth: [0.92, 0.92, 0.95, 0.95], melted: [1.15, 1.15, 1.15, 1.9] };
+/** Where the face is, as parts of the creature's height from its feet, facing right. */
+export const creatureFace = (c: Creature, m: { t: number; rage: number; moving: boolean }) => {
+  const k = build(c, m as Mood), R = k.headR, s = SPAN[c.head], wide = c.body === "blob" ? 1.3 : 0, [l, r, u, d] = [Math.max(s[0], wide), Math.max(s[1], wide), s[2], s[3]];
+  return { x: k.head[0] + ((r - l) / 2) * R, y: k.head[1] + ((d - u) / 2) * R, w: (l + r) * R, h: (u + d) * R };
+};
 /** Whole creature, feet at 0,0, `H` pixels tall. */
 export const drawCreature = (g: G, c: Creature, H: number, m: Mood, rim: { side: number; color: string }) => {
   const k = build(c, m), th = m.theme, ink = tone(th, 0.02), S = c.seed, b = m.b, U = (p: P): P => [p[0] * H, p[1] * H], r = rng("skin", S), has = (x: string) => c.extras.includes(x);

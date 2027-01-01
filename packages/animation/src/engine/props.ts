@@ -116,9 +116,13 @@ const T: Record<string, [size: number, ...parts: Part[]]> = {
 };
 export const PROPS = Object.keys(T) as [string, ...string[]];
 export interface PropPart { lines: P[][]; tone: number | null; colour: string }
+/** Drawn nose to the left above; turned so that everything faces right until told otherwise. */
+const TURNED = ["plane", "fish"];
+/** Where somebody's feet go who rides in one of these, up from the ground as a part of its height; they are drawn behind its side. */
+export const SEATS: Record<string, number> = { plane: 0.46, boat: 0.14, ship: 0.16, cart: 0.3, car: 0.24, train: 0.3, balloon: 0.02, horse: 0.28 };
 const cache = new Map<string, { size: number; parts: PropPart[] }>();
 export const propOf = (name: string) => {
   let p = cache.get(name);
-  if (!p) { const [size, ...parts] = T[name]!; p = { size, parts: parts.map(([d, tone, colour]) => ({ lines: parseSvgPath(d), tone, colour: colour ?? "black" })) }; cache.set(name, p); }
+  if (!p) { const [size, ...parts] = T[name]!; p = { size, parts: parts.map(([d, tone, colour]) => ({ lines: TURNED.includes(name) ? parseSvgPath(d).map((l) => l.map(([x, y]): P => [100 - x, y])) : parseSvgPath(d), tone, colour: colour ?? "black" })) }; cache.set(name, p); }
   return p;
 };

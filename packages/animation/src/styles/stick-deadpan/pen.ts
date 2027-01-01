@@ -55,11 +55,12 @@ export const arrow = (g: G, a: P, b: P, o: Mark & { bend?: number }) => {
   marker(g, pts, o); if ((o.p ?? 1) < 0.95) return; const an = Math.atan2(b[1] - my, b[0] - mx), s = 34; for (const e of [-1, 1]) marker(g, [[b[0] - Math.cos(an + e * 0.55) * s, b[1] - Math.sin(an + e * 0.55) * s], b], { ...o, p: 1, seed: (o.seed ?? 0) + 9 });
 };
 /** Where a speech bubble goes: its middle and half its size. */
-const bubbleAt = (g: G, text: string, tip: P) => { const f = fit(g, "MaliB", text, 440, 330, 66, 34, 1.1); g.font = font("MaliB", f.size); const w = Math.max(...f.lines.map((l) => g.measureText(l).width)) / 2 + 48, h = (f.lines.length * f.lh) / 2 + 30, x = clamp(tip[0] + (tip[0] < W / 2 ? 90 : -90), w + 40, W - w - 60), y = Math.max(h + 150, tip[1] - h - 72); return { f, w, h, x, y }; };
-export const bubbleBox = (g: G, text: string, tip: P) => { const { w, h, x, y } = bubbleAt(g, text, tip); return { x0: x - w * 1.08, x1: x + w * 1.08, y0: y - h * 1.15, y1: y + h * 1.15 }; };
-export const bubble = (g: G, text: string, tip: P, k: number, th: Theme, b: number, seed: number) => {
-  if (k <= 0) return; const { f, w, h, x, y } = bubbleAt(g, text, tip);
-  saved(g, () => { g.translate(tip[0], tip[1]); g.scale(k, k); g.translate(-tip[0], -tip[1]); const base = clamp(tip[0], x - w * 0.55, x + w * 0.55), out = lump(x, y, w * 1.06, h * 1.12, seed, 0.05), tail: P[] = [[base - 26, y + h * 0.82], [tip[0], tip[1] - 8], [base + 26, y + h * 0.82]]; shape(g, out, { fill: "#ffffff", th, b, seed, w: 6 }); g.fillStyle = "#ffffff"; trace(g, tail, true); g.fill(); marker(g, tail, { color: th.ink!, w: 6, seed, b }); g.textAlign = "center"; g.fillStyle = th.ink!; g.font = font("MaliB", f.size); f.lines.forEach((l, i) => g.fillText(l, x, y + (i - (f.lines.length - 1) / 2) * f.lh + f.size * 0.34)); });
+const bubbleAt = (g: G, text: string, tip: P, size = 66) => { const f = fit(g, "MaliB", text, 440, 330, size, 34, 1.1); g.font = font("MaliB", f.size); const w = Math.max(...f.lines.map((l) => g.measureText(l).width)) / 2 + 48, h = (f.lines.length * f.lh) / 2 + 30, x = clamp(tip[0] + (tip[0] < W / 2 ? 90 : -90), w + 40, W - w - 60), y = Math.max(h + 150, tip[1] - h - 72); return { f, w, h, x, y }; };
+/** Its middle and full size, outline included. */
+export const bubbleSize = (g: G, text: string, tip: P, size?: number) => { const { w, h, x, y } = bubbleAt(g, text, tip, size); return { x, y, w: w * 2.16, h: h * 2.3 }; };
+export const bubble = (g: G, text: string, tip: P, k: number, th: Theme, b: number, seed: number, spot?: { x: number; y: number; size: number }) => {
+  if (k <= 0) return; const { f, w, h, ...own } = bubbleAt(g, text, tip, spot?.size), { x, y } = spot ?? own, d = tip[1] >= y ? 1 : -1;
+  saved(g, () => { g.translate(tip[0], tip[1]); g.scale(k, k); g.translate(-tip[0], -tip[1]); const base = clamp(tip[0], x - w * 0.55, x + w * 0.55), out = lump(x, y, w * 1.06, h * 1.12, seed, 0.05), tail: P[] = [[base - 26, y + h * 0.82 * d], [tip[0], tip[1] - 8 * d], [base + 26, y + h * 0.82 * d]]; shape(g, out, { fill: "#ffffff", th, b, seed, w: 6 }); g.fillStyle = "#ffffff"; trace(g, tail, true); g.fill(); marker(g, tail, { color: th.ink!, w: 6, seed, b }); g.textAlign = "center"; g.fillStyle = th.ink!; g.font = font("MaliB", f.size); f.lines.forEach((l, i) => g.fillText(l, x, y + (i - (f.lines.length - 1) / 2) * f.lh + f.size * 0.34)); });
 };
 
 /** Cheap paper: faint fibres, a fold or two and a coffee ring that is never mentioned. */

@@ -1,16 +1,17 @@
 import { z } from "zod";
 import { framing } from "../../engine/direct.ts";
-import { actAt, actionTimes, cameraParams, checkStage, FEELS, itemBase, keepReadable, lens, project, type Frame, type ItemState, type Readable } from "../../engine/acting.ts";
-import { canvas, fit, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
+import { faceIn, faceLost, freePlace, keepFace, moments, roomFor, TOO_MUCH, upTogether, type Box, type Face, type Setting } from "../../engine/faces.ts";
+import { actAt, actionTimes, cameraParams, carriers, seated, ride, checkStage, FEELS, itemBase, keepReadable, lens, onScreen, project, type Frame, type ItemState, type Readable } from "../../engine/acting.ts";
+import { canvas, fit, font, saved, X, Y, H, W, type G } from "../../engine/canvas.ts";
 import { clamp, ease, hash, lerp, noise, ramp, TAU, type P } from "../../engine/math.ts";
 import { ellipse, parseSvgPath, spline } from "../../engine/paths.ts";
 import { POSES } from "../../engine/rig.ts";
 import { PROPS, propOf } from "../../engine/props.ts";
 import { at, flag, list, named, num, one, optAt, optText, svgPath, text } from "../../engine/schema.ts";
 import type { SceneCtx, Sfx, SoundCtx, Theme } from "../../engine/style.ts";
-import { CreatureSchema, drawCreature, resolve } from "./creature.ts";
+import { CreatureSchema, creatureFace, drawCreature, resolve } from "./creature.ts";
 import { blob, boil, brush, tick, tone } from "./pen.ts";
-import { drawPerson, personLook } from "./person.ts";
+import { drawPerson, personFace, personLook } from "./person.ts";
 import { blackouts, dimmed, scareOver, scareSounds, scaresParam, scareUnder, stirOver, stirSounds, stirUnder, type Live, type Stir } from "./scares.ts";
 import { drawForeground } from "./foreground.ts";
 import { drawLight, drawPlace, drawWeather, LIGHTS, PLACES, TIMES, WEATHER } from "./places.ts";
@@ -52,34 +53,53 @@ export const placed = (g: G, st: ItemState, height: number, draw: () => void) =>
   });
 };
 const wordFont = (w: z.output<typeof WordsSchema>) => (w.style === "whisper" ? "GrenzeM" : w.style === "title" ? "GotischX" : "Gotisch");
-const fitWord = (g: any, w: z.output<typeof WordsSchema>) => { const half = Math.min(X(w.x) - 40, W - 100 - X(w.x)); return fit(g, wordFont(w), w.text, Math.max(260, half * 2), H * 0.3, Y(w.size)); };
-/** Where each piece of lettering is, and when. */
-const wordBoxes = (c: { params: any; dur: number; cue(a: any): number }, list: z.output<typeof WordsSchema>[]) => {
-  const g = canvas(4, 4).g; return list.map((w) => { const f = fitWord(g, w); g.font = `${f.size}px ${wordFont(w)}`; const hw = Math.max(...f.lines.map((l) => g.measureText(l).width)) / 2, hh = (f.lines.length * f.lh) / 2; return { w, from: c.cue(w.at), to: w.until === undefined ? c.dur + 9 : c.cue(w.until), x0: X(w.x) - hw, x1: X(w.x) + hw, y0: Y(w.y) - hh, y1: Y(w.y) + hh }; });
-};
-/** Pairs of lettering on screen together in the same spot. */
-const wordClashes = (c: Parameters<typeof wordBoxes>[0], list: z.output<typeof WordsSchema>[]) => { const b = wordBoxes(c, list), out: string[] = []; b.forEach((p, i) => b.slice(i + 1).forEach((q) => { const ox = Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0), oy = Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0); if (Math.min(p.to, q.to) - Math.max(p.from, q.from) > 0.4 && ox > 20 && oy > Math.min(p.y1 - p.y0, q.y1 - q.y0) * 0.25) out.push(`words "${p.w.text}" and "${q.w.text}" are written on top of each other; give one a y at least ${Math.ceil(((p.y1 - p.y0 + q.y1 - q.y0) / 2 / H) * 100) + 1} away from the other, or end the first with \`until\``); })); return out; };
-export const inkWords = (c: SceneCtx<any>, list: z.output<typeof WordsSchema>[]) => {
-  const { g, t, theme: th } = c;
-  for (const [i, w] of list.entries()) {
-    const s = c.cue(w.at), e = w.until === undefined ? c.dur + 9 : c.cue(w.until); if (t < s || t > e) continue;
-    const p = ramp(t, s, 0.35), a = p * (1 - ramp(t, e - 0.3, 0.3)), name = w.style === "whisper" ? "GrenzeM" : w.style === "title" ? "GotischX" : "Gotisch";
+type Word = z.output<typeof WordsSchema>;
+const fitWord = (g: any, w: Word, k = 1, max = 2000) => { const half = Math.min(X(w.x) - 40, W - 100 - X(w.x)); return fit(g, wordFont(w), w.text, Math.min(max, Math.max(260, half * 2)), H * 0.3, Y(w.size) * k); };
+/** Lettering that labels a drawing behind it. */
+export const labels = (w: Word, sketches: { x: number; y: number; size: number }[]) => sketches.some((s) => w.x > s.x - s.size / 2 && w.x < s.x + s.size / 2 && w.y < s.y + 3 && w.y > s.y - s.size * 0.62);
+type Stager = Pick<SceneCtx<any>, "params" | "dur" | "seed" | "cue" | "memo">;
+interface Laid { from: number; to: number; x: number; y: number; w: number; h: number; lines: string[]; size: number; lh: number; /** how much of it still covers a face or other lettering */ hit: number; text: string }
+const boxOf = (l: Laid): Box => ({ x0: l.x - l.w / 2, x1: l.x + l.w / 2, y0: l.y - l.h / 2, y1: l.y + l.h / 2 });
+/** Places all lettering and speech of one picture. Everything keeps the place it was given unless a face passes there while it is up, wherever the camera goes; then it moves, or shrinks, and then stays put. */
+export const layText = (c: Stager): { words: Laid[]; says: Map<string, Laid> } => c.memo(`text${c.params.frame ?? ""}${c.params.onItem ?? ""}${c.params.spot ?? ""}${c.params.settle ?? ""}${c.params.scare?.step ?? ""}:${c.cue("@0").toFixed(2)}`, () => {
+  const p = c.params as StageParams, g = canvas(4, 4).g, words: Laid[] = [], says = new Map<string, Laid>(), talk = [...p.sketches, ...p.props, ...p.actors].flatMap((it, i) => it.actions.filter((a: any) => a.do === "say").map((a: any) => ({ i, a, from: c.cue(a.at), to: c.cue(a.at) + a.dur }))).filter((q) => q.to > 0 && q.from < c.dur);
+  if (!p.words.length && !talk.length) return { words, says };
+  const views = moments(0, c.dur).map((t) => { const v = blocking(c as any, t), pad = v.cam.shake * 9; return { t, v, boxes: v.faces.filter((f) => f.alpha > 0.1).map((f) => { const b = onScreen(v.cam, f); return { x0: b.x0 - pad, x1: b.x1 + pad, y0: b.y0 - pad, y1: b.y1 + pad }; }) }; });
+  for (const k of p.stirs ?? []) if (k.kind === "glimpse") views.push({ t: c.cue(k.at) + 0.5, v: views[0]!.v, boxes: [{ x0: 0, x1: W, y0: H * 0.3, y1: H * 0.44 }] });
+  const faces = (a: number, b: number) => views.filter((q) => q.t > a - 0.21 && q.t < b + 0.21).flatMap((q) => q.boxes), others = (a: number, b: number) => [...words, ...says.values()].filter((q) => Math.min(q.to, b) - Math.max(q.from, a) > 0.05).map(boxOf);
+  const measure = (f: ReturnType<typeof fit>, name: string) => { g.font = font(name, f.size); return { w: Math.max(...f.lines.map((l) => g.measureText(l).width)), h: f.lines.length * f.lh }; };
+  for (const w of p.words) {
+    const from = c.cue(w.at), to = w.until === undefined ? c.dur + 9 : c.cue(w.until), fits: ReturnType<typeof fit>[] = [], ways: Setting[] = [];
+    for (const k of [1, 0.82, 0.66, 0.52]) for (const max of w.text.length > 12 && w.text.includes(" ") ? [2000, 560, 400] : [2000]) { const f = fitWord(g, w, k, max); if (k < 1 && f.size < 42) continue; if (fits.some((q) => q.size === f.size && q.lines.length === f.lines.length)) continue; fits.push(f); ways.push({ ...measure(f, wordFont(w)), cost: (1 - k) * 700 + (max < 2000 ? 120 : 0) }); }
+    const seen = to > 0 && from < c.dur, at = seen ? freePlace(X(w.x), Y(w.y), ways, [...faces(Math.max(0, from), to), ...others(from, to)], { stay: labels(w, p.sketches) }) : { x: X(w.x), y: Y(w.y), k: 0, hit: 0 }, f = fits[at.k]!;
+    words.push({ from, to, x: at.x, y: at.y, w: ways[at.k]!.w, h: ways[at.k]!.h, lines: f.lines, size: f.size, lh: f.lh, hit: at.hit, text: w.text });
+  }
+  for (const { i, a, from, to } of talk) {
+    const mid = views.reduce((m, q) => (Math.abs(q.t - Math.min((Math.max(0, from) + Math.min(c.dur, to)) / 2, Math.max(0, from) + 0.6)) < Math.abs(m.t - Math.min((Math.max(0, from) + Math.min(c.dur, to)) / 2, Math.max(0, from) + 0.6)) ? q : m)).v, s = mid.st[i]!, [sx, sy] = project(mid.cam, 1, X(s.x), Y(s.y) - heightOf(mid.items[i]!, s) * 1.08);
+    const fits = [64, 54, 44].map((z) => fit(g, "Gotisch", a.text, 460, 260, z, 34)), ways = fits.map((f, k) => ({ ...measure(f, "Gotisch"), cost: k * 90 })), tall = ways[0]!.h, close = sy - 40 < 330, x = clamp(close ? sx + (sx < W / 2 ? 400 : -400) : sx, 280, W - 330), y = clamp(sy - 40, 330, H * 0.6) - tall / 2 + fits[0]!.lh * 0.33;
+    const at = freePlace(x, y, ways.map((q) => ({ ...q, h: q.h + 40 })), [...faces(Math.max(0, from), to), ...others(from, to)]), f = fits[at.k]!; says.set(`${i}:${a.text}`, { from, to, x: at.x, y: at.y, w: ways[at.k]!.w, h: ways[at.k]!.h, lines: f.lines, size: f.size, lh: f.lh, hit: at.hit, text: a.text });
+  }
+  return { words, says };
+});
+const crowded = (c: Stager) => { const { words, says } = layText(c); return [...words, ...says.values()].filter((q) => q.hit > TOO_MUCH && q.to > 0 && q.from < c.dur).map((q) => `there is no room for "${q.text}" without covering a face or other lettering; shorten it, show it at another moment, end the other lettering with \`until\`, or use a wider frame`); };
+const inkWords = (c: SceneCtx<any>) => {
+  const { g, t, theme: th } = c, laid = layText(c).words;
+  for (const [i, w] of (c.params.words as Word[]).entries()) {
+    const q = laid[i]!, { from: s, to: e } = q; if (t < s || t > e || q.hit > TOO_MUCH) continue;
+    const p = ramp(t, s, 0.35), a = p * (1 - ramp(t, e - 0.3, 0.3));
     saved(g, () => {
-      const f = fitWord(g, w), b = boil(t);
-      g.translate(X(w.x), Y(w.y)); g.textAlign = "center"; g.lineJoin = "round";
+      const b = boil(t); g.translate(q.x, q.y); g.textAlign = "center"; g.lineJoin = "round"; g.font = font(wordFont(w), q.size);
       if (w.style !== "title") g.rotate(noise(i * 3.3, c.seed) * 0.05);
-      f.lines.forEach((l, k) => { const y = (k - (f.lines.length - 1) / 2) * f.lh + f.size * 0.33, x = w.style === "whisper" ? noise(t * 2 + k, 3) * 7 : (b % 2) * 1.2; g.globalAlpha = a * (w.style === "whisper" ? 0.82 : 1); g.strokeStyle = tone(th, 0.02); g.lineWidth = f.size * 0.2; g.strokeText(l, x, y + (1 - p) * 14); g.fillStyle = w.style === "title" ? tone(th, 1) : w.style === "scrawl" ? th.accent! : tone(th, 0.85); if (w.style === "scrawl") g.fillStyle = tone(th, 0.98); g.fillText(l, x, y + (1 - p) * 14); });
+      q.lines.forEach((l, k) => { const y = (k - (q.lines.length - 1) / 2) * q.lh + q.size * 0.33, x = w.style === "whisper" ? noise(t * 2 + k, 3) * 7 : (b % 2) * 1.2; g.globalAlpha = a * (w.style === "whisper" ? 0.82 : 1); g.strokeStyle = tone(th, 0.02); g.lineWidth = q.size * 0.2; g.strokeText(l, x, y + (1 - p) * 14); g.fillStyle = w.style === "title" ? tone(th, 1) : w.style === "scrawl" ? tone(th, 0.98) : tone(th, 0.85); g.fillText(l, x, y + (1 - p) * 14); });
     });
   }
 };
-const speech = (c: SceneCtx<any>, g: G, st: ItemState, [sx, sy]: [number, number], th: Theme) => {
-  if (!st.say) return;
+const speech = (c: SceneCtx<any>, g: G, i: number, st: ItemState, [sx, sy]: [number, number], th: Theme) => {
+  const q = st.say && layText(c).says.get(`${i}:${st.say.text}`); if (!st.say || !q || q.hit > TOO_MUCH) return;
   saved(g, () => {
-    const close = sy - 40 < 330, x = clamp(close ? sx + (sx < W / 2 ? 400 : -400) : sx, 280, W - 330), f = fit(g, "Gotisch", st.say!.text, 460, 260, 64, 34), tall = f.lines.length * f.lh; let y = clamp(sy - 40, 330, H * 0.6);
-    if (c.params.words?.length) for (const q of wordBoxes(c, c.params.words)) if (c.t > q.from - 0.1 && c.t < q.to && q.x1 > x - 250 && q.x0 < x + 250 && q.y1 > y - tall && q.y0 < y + 30) y = q.y1 + tall + 20 < H * 0.62 ? q.y1 + tall + 20 : Math.max(330, q.y0 - 40); // speech makes room for lettering
-    g.globalAlpha = st.say!.p * clamp(st.say!.left / 0.25); g.translate(x, y - (f.lines.length - 1) * f.lh); g.textAlign = "center"; g.lineJoin = "round";
-    f.lines.forEach((l, i) => { g.strokeStyle = tone(th, 0.02); g.lineWidth = f.size * 0.24; g.strokeText(l, 0, i * f.lh); g.fillStyle = tone(th, 0.98); g.fillText(l, 0, i * f.lh); });
-    brush(g, [[0, (f.lines.length - 1) * f.lh + 18], [clamp(sx - x, -60, 60) * (close ? 1.4 : 0.6), (f.lines.length - 1) * f.lh + 58]], { w: 7, color: tone(th, 0.95), seed: 2, from: 0.3, to: 1 });
+    const last = (q.lines.length - 1) / 2; g.globalAlpha = st.say!.p * clamp(st.say!.left / 0.25); g.translate(q.x, q.y); g.textAlign = "center"; g.lineJoin = "round"; g.font = font("Gotisch", q.size);
+    q.lines.forEach((l, k) => { const y = (k - last) * q.lh + q.size * 0.33; g.strokeStyle = tone(th, 0.02); g.lineWidth = q.size * 0.24; g.strokeText(l, 0, y); g.fillStyle = tone(th, 0.98); g.fillText(l, 0, y); });
+    const under = sy > q.y, y0 = under ? q.h / 2 + 8 : -q.h / 2 - 8; brush(g, [[0, y0], [clamp(sx - q.x, -60, 60), y0 + (under ? 40 : -40)]], { w: 7, color: tone(th, 0.95), seed: 2, from: 0.3, to: 1 });
   });
 };
 
@@ -87,9 +107,9 @@ export const heightOf = (it: Any, s: ItemState) => ("kind" in it ? (it.kind === 
 const depth = { back: 0.82, mid: 1, front: 1.18 };
 /** Where everything stands at a moment, and a camera that keeps lettering whole. */
 export const blocking = (c: Pick<SceneCtx<StageParams & Record<string, unknown>>, "params" | "dur" | "seed" | "cue">, t: number) => {
-  const p = c.params, cue = (a: any) => c.cue(a), items: Any[] = [...p.sketches, ...p.props, ...p.actors];
-  const st = items.map((it, i) => actAt({ ...it, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "rage" in it ? it.rage : 0 }, t, cue, hash(c.seed, i)));
-  const sc = p.scare, prey = sc && sc.target >= 0 ? st[sc.target] : undefined;
+  const p = c.params, cue = (a: any) => c.cue(a), given: Any[] = [...p.sketches, ...p.props, ...p.actors], lead = carriers(given), items: Any[] = lead.some((j) => j >= 0) ? given.map((it, i) => (lead[i]! >= 0 ? { ...it, layer: given[lead[i]!]!.layer, over: it.layer === "front" && !seated(given[lead[i]!]) ? 1 : seated(given[lead[i]!]) ? -1 : 0 } : it)) : given;
+  const st = items.map((it, i) => actAt({ ...it, carried: lead[i]! >= 0, pose: "pose" in it ? it.pose : undefined, feel: "feel" in it ? it.feel : undefined, set: "rage" in it ? it.rage : 0 }, t, cue, hash(c.seed, i)));
+  ride(items, st, lead, heightOf as any); const sc = p.scare, prey = sc && sc.target >= 0 ? st[sc.target] : undefined;
   if (p.turned || p.shaken) { const i = sc ? sc.target : p.onItem ?? -1, q = st[i]; if (q && "kind" in items[i]! && (items[i] as any).kind === "person") { if (p.turned) q.dir = "viewer"; if (p.shaken) { q.feel = t < 0.9 ? "shocked" : "scared"; q.x += noise(t * 22, 3) * 0.5; } } }
   if (sc) { // a scare takes over: the creature is placed by it, not by its own actions
     const u = t - cue(sc.at), side = (prey?.x ?? 50) > 52 ? -1 : 1, cr: Any = { kind: "creature", creature: sc.spec, id: undefined, x: 50, y: 61, scale: 1, rotate: 0, facing: "right", layer: "mid", actions: [], rage: 0.3 } as Any, own = sc.actor >= 0 ? st[sc.actor]! : null;
@@ -101,23 +121,33 @@ export const blocking = (c: Pick<SceneCtx<StageParams & Record<string, unknown>>
     else if (sc.kind === "grab" && prey) { const k = ramp(u, 0.5, 0.42) ** 2; prey.x += side * k * 120; prey.rot += side * k * 40; if (u > 0.2) { prey.pose = "fall"; prey.y += noise(t * 24, 4) * 0.5; } q.alpha = 0; }
     else q.alpha = 0;
     if (sc.kind === "lunge") { q.alpha = u < 0 ? 1 : 0; (q as any).origin = true; }
-    items.push(cr); st.push(q);
+    q.size = q.scale; items.push(cr); st.push(q);
   }
   const find = (id: string) => { const i = items.findIndex((x) => x.id === id); return i < 0 ? null : st[i]!; }, readable: Readable[] = [], actors: Readable[] = [];
   items.forEach((it, i) => { const q = st[i]!, h = heightOf(it, q), base = { x: X(q.x), depth: depth[it.layer], alpha: q.alpha * (1 - q.clip) }; if ("prop" in it && it.label) { const k = h / 100; readable.push({ ...base, y: Y(q.y) - k * (it.prop === "sign" ? 73 : it.prop === "gravestone" ? 58 : 45), w: Math.min(76 * k, it.label.length * 17 * k, 800), h: 32 * k, name: `the label "${it.label}" on ${it.prop}` }); } else if ("kind" in it && it.kind !== "eyes") actors.push({ ...base, y: Y(q.y) - h / 2, w: h * 0.34, h, name: `${it.kind} "${it.id ?? (it.kind === "creature" ? it.creature.name : i + 1)}"` }); });
+  const tt = tick(t), facesOf = (i: number, whole: boolean): Face[] => { // `whole`: as if it were fully there, so that the camera does not chase somebody popping in or out
+    const it = items[i]!, q = whole ? { ...st[i]!, scale: st[i]!.size, alpha: 1, clip: 0 } : st[i]!, sd = hash(c.seed, i) % 9999, h = heightOf(it, q); if (!("kind" in it) || q.alpha * (1 - q.clip) < 0.02) return []; const o = { i, depth: depth[it.layer], name: "" };
+    if (it.kind === "eyes") return it.pairs < 3 ? [{ ...o, x: X(q.x), y: Y(q.y), w: X(it.pairs < 2 ? 0 : it.spread) + 110 * q.scale, h: 50 * q.scale + (it.pairs < 2 ? 0 : Y(it.spread) * 0.4), alpha: q.alpha }] : [];
+    const f = it.kind === "creature" ? creatureFace(resolve(it.creature), { t: tt + (sd % 7), rage: q.set, moving: q.moving }) : personFace(it, q, tt, sd);
+    return [{ ...o, ...faceIn(q, h, { x: f.x * h, y: f.y * h, w: f.w * h, h: f.h * h }), name: it.kind === "creature" ? it.creature.name : `person "${it.id ?? i + 1}"` }];
+  }, faces = items.flatMap((_, i) => facesOf(i, false)), faceOf = (i: number) => (items[i] ? facesOf(i, true).find((f) => f.name) : undefined);
   const arrival = sc?.kind === "arrive", look = { frame: arrival ? (sc!.step ? "medium" : "wide") as Frame : p.frame, i: arrival ? items.length - 1 : undefined };
-  const { cam, near } = framing(c as any, items, st, t, find, { ...look, height: heightOf as any, letters: p.words, broad: (it) => it.kind === "creature" && ["quadruped", "spider", "serpent", "hulking", "centipede"].includes(resolve(it.creature).body) });
+  const shot = framing(c as any, items, st, t, find, { ...look, face: faceOf, lead, height: heightOf as any, letters: p.words, broad: (it) => it.kind === "creature" && ["quadruped", "spider", "serpent", "hulking", "centipede"].includes(resolve(it.creature).body) });
+  let cam = shot.near || sc ? shot.cam : keepReadable(shot.cam, readable); const aimed = !!look.frame, free = !aimed && !p.camera.length && !p.spot, main = aimed || free ? faceOf(shot.i) : undefined; // the script's own camera is left alone
+  cam = { ...cam }; if (aimed && main) cam = keepFace(cam, main, roomFor(upTogether(c, p.words, given))); else if (aimed && st[shot.i] && !("kind" in items[shot.i]!)) { const q = st[shot.i]!, h = heightOf(items[shot.i]!, { ...q, scale: q.size }); cam = keepFace(cam, { x: X(q.x), y: Y(q.y) - h / 2, w: h * 0.9, h: h * 0.9, depth: depth[items[shot.i]!.layer], alpha: q.alpha, name: "" }); } else if (free) for (const f of faces.filter((q) => q.name).sort((a, b) => Number((items[a.i] as any).kind === "creature") - Number((items[b.i] as any).kind === "creature"))) cam = keepFace(cam, f);
   if (sc && sc.kind !== "behind") cam.shake = Math.max(cam.shake, Math.exp(-Math.max(0, t) * 2) * 1.6);
-  return { items, st, find, readable, actors, cam: near || sc ? cam : keepReadable(cam, readable) };
+  return { items, st, find, readable, actors, faces, main, star: p.frame && main ? shot.i : -1, lead, cam };
 };
-export const checkInk = (c: SceneCtx<StageParams & Record<string, unknown>>): string[] => [...checkStage((t) => blocking(c, t), c.dur), ...wordClashes(c as any, c.params.words)];
+/** A main figure too tall for its picture even with the camera pulled right back. */
+const lost = (c: Stager): string[] => { const v = moments(0, c.dur, Math.max(0.2, c.dur / 8)).map((t) => blocking(c as any, t)).filter((q) => q.main && q.main.alpha > 0.9 && q.main.x > W * 0.08 && q.main.x < W * 0.92), bad = v.filter((q) => faceLost(q.cam, q.main!) > 0.4); return v.length && bad.length > v.length * 0.6 ? [`the face of ${bad[0]!.main!.name} is out of the picture; give it a smaller scale or stand it lower`] : []; };
+export const checkInk = (c: SceneCtx<StageParams & Record<string, unknown>>): string[] => [...checkStage((t) => blocking(c, t), c.dur, !!c.params.frame), ...crowded(c), ...lost(c)];
 export const drawStage = (c: SceneCtx<StageParams & Record<string, unknown>>) => {
-  const { g, t, params: p, theme: th, seed } = c, tt = tick(t), b = boil(t), { items, st, find, cam } = blocking(c, t), sc = p.scare, su = sc ? t - c.cue(sc.at) : 0, hunter = sc ? c.memo(`sc${sc.spec.name}`, () => resolve(sc.spec)) : null;
+  const { g, t, params: p, theme: th, seed } = c, tt = tick(t), b = boil(t), { items, st, find, cam, lead, star } = blocking(c, t), sc = p.scare, su = sc ? t - c.cue(sc.at) : 0, hunter = sc ? c.memo(`sc${sc.spec.name}`, () => resolve(sc.spec)) : null;
   const where = (i: number) => { const s = st[i], it = items[i]; if (!s || !it) return { x: W * 0.48, y: H * 0.62, h: PERSON, side: 1 }; const d = depth[it.layer], h = heightOf(it, s), a = project(cam, d, X(s.x), Y(s.y)), b2 = project(cam, d, X(s.x), Y(s.y) - h); return { x: a[0], y: a[1], h: a[1] - b2[1], side: s.flip }; }, prey = sc ? where(sc.target) : null, stirs = (p.stirs ?? []).map((k) => ({ k, u: t - c.cue(k.at) })), cast = (c as any).cast;
   const side = X(p.light.x) >= W / 2 ? 1 : -1, rimBase = p.light.kind === "candle" || p.light.kind === "fire" || p.light.kind === "lamp" ? th.lamp! : tone(th, 0.92);
   drawPlace(c, cam, p.place, p.time, hash(p.place, seed), "behind");
   for (const { k, u } of stirs) stirUnder(c, k, u, cast ? c.memo("cast", () => resolve(cast)) : null);
-  const order = items.map((_, i) => i).sort((a, q) => { const L = { back: 0, mid: 1, front: 2 }; return L[items[a]!.layer] - L[items[q]!.layer] || st[a]!.y - st[q]!.y; });
+  const order = items.map((_, i) => i).sort((a, q) => { const L = { back: 0, mid: 1, front: 2 }; return L[items[a]!.layer] - L[items[q]!.layer] || ((items[a] as any).over ?? 0) - ((items[q] as any).over ?? 0) || Number(a === star) - Number(q === star) || st[a]!.y - st[q]!.y; });
   const glow = (i: number) => { const w = where(i), gr = g.createRadialGradient(w.x, w.y - w.h * 0.6, 20, w.x, w.y - w.h * 0.6, w.h * 0.9); gr.addColorStop(0, `${tone(th, 0.6)}`); gr.addColorStop(1, "rgba(0,0,0,0)"); saved(g, () => { g.globalAlpha = 0.5; g.fillStyle = gr; g.fillRect(0, 0, W, H); }); };
   const paint = (i: number) => {
     const it = items[i]!, s = st[i]!, h = heightOf(it, s), sd = hash(seed, i) % 9999, rim = { rim: rimBase, side: side * s.flip };
@@ -125,7 +155,7 @@ export const drawStage = (c: SceneCtx<StageParams & Record<string, unknown>>) =>
       lens(g, cam, depth[it.layer], t, seed);
       if ("kind" in it && it.kind === "eyes") { eyes(g, it, s, t, th, sd); return; }
       // contact shadow
-      if (!("strokes" in it) && s.alpha > 0.5 && s.clip === 0) { g.save(); g.globalAlpha = 0.3 * s.alpha; g.fillStyle = "#000"; g.beginPath(); g.ellipse(X(s.x), Y(it.y === s.y ? s.y : Math.max(s.y, it.y - 2)) + 4, h * 0.22, h * 0.022, 0, 0, TAU); g.fill(); g.restore(); }
+      if (!("strokes" in it) && s.alpha > 0.5 && s.clip === 0 && lead[i]! < 0 && !(it.y < 50 && s.y < 50)) { g.save(); g.globalAlpha = 0.3 * s.alpha; g.fillStyle = "#000"; g.beginPath(); g.ellipse(X(s.x), Y(it.y === s.y ? s.y : Math.max(s.y, it.y - 2)) + 4, h * 0.22, h * 0.022, 0, 0, TAU); g.fill(); g.restore(); }
       placed(g, s, h, () => {
         if ("prop" in it) drawProp(g, it.prop, PERSON * s.scale, { b, th, ...rim, seed: sd, set: s.set, label: it.label });
         else if ("strokes" in it) drawSketch(g, c.memo(`sk${i}`, () => it.strokes.map((k) => ({ lines: parseSvgPath(k.d), fill: inkColor(th, k.fill), line: inkColor(th, k.line), width: k.width }))), X(it.size) * s.scale, { b, seed: sd, reveal: it.drawOn ? ramp(t, 0.1, Math.min(2.2, c.dur * 0.6)) : 1 });
@@ -150,8 +180,8 @@ export const drawStage = (c: SceneCtx<StageParams & Record<string, unknown>>) =>
   if (sc?.kind === "closer") { const w = where(items.length - 1), d = 1 - blackouts(su).light; g.fillStyle = tone(th, 0); saved(g, () => { g.globalAlpha = 0.95 * d; g.fillRect(0, 0, W, H); }); if (d > 0.3) eyes(g, { pairs: 1, spread: 0 }, { ...st[items.length - 1]!, x: (w.x / W) * 100, y: ((w.y - w.h * 0.86) / H) * 100, scale: Math.max(1, w.h / 700), alpha: 1 }, 0.1, th, 5); }
   else if (sc && hunter) scareOver(c, sc, hunter, where(items.length - 1), prey!, su);
   for (const i of order) if ("kind" in items[i]! && (items[i] as any).kind === "eyes") paint(i);
-  for (const i of order) speech(c as any, g, st[i]!, project(cam, 1, X(st[i]!.x), Y(st[i]!.y) - heightOf(items[i]!, st[i]!) * 1.08), th);
-  inkWords(c, p.words);
+  for (const i of order) speech(c as any, g, i, st[i]!, project(cam, 1, X(st[i]!.x), Y(st[i]!.y) - heightOf(items[i]!, st[i]!) * 1.08), th);
+  inkWords(c);
 };
 const eyes = (g: G, it: { pairs: number; spread: number }, s: ItemState, t: number, th: Theme, sd: number) => {
   if (s.alpha <= 0) return;
@@ -164,8 +194,9 @@ const eyes = (g: G, it: { pairs: number; spread: number }, s: ItemState, t: numb
 export const stageSounds = (c: SoundCtx<StageParams & Record<string, unknown>>): Sfx[] => {
   const p = c.params, out: Sfx[] = p.lightning.map((a) => ({ at: c.cue(a) + 0.15, id: "thunder", gain: 0.9 }));
   if (p.weather === "rain") out.push({ at: 0, id: "gust", gain: 0.5 });
+  const whole = [...p.sketches, ...p.props, ...p.actors], flown = new Set<unknown>(carriers(whole).flatMap((j, i) => (j >= 0 || (whole[i]!.y < 50 && whole[i]!.actions.every((a: any) => (a.y ?? 0) < 50)) ? [whole[i]] : [])));
   for (const it of [...p.actors, ...p.props]) for (const { t, a } of actionTimes([it], (x) => c.cue(x))) {
-    if (a.do === "move" && "kind" in it && it.kind === "person" && a.gait !== "glide") out.push({ at: t, id: "footsteps", gain: 0.55 });
+    if (a.do === "move" && "kind" in it && it.kind === "person" && a.gait !== "glide" && !flown.has(it)) out.push({ at: t, id: "footsteps", gain: 0.55 });
     if (a.do === "move" && "kind" in it && it.kind === "creature") out.push({ at: t, id: "scrape", gain: 0.6 });
     if (a.do === "topple") out.push({ at: t + a.dur * 0.36, id: "thud" });
     if (a.do === "appear" && a.how === "drop") out.push({ at: t + a.dur * 0.36, id: "thud" });

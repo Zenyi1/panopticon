@@ -2,6 +2,7 @@ import { z } from "zod";
 import { W, H, X, Y } from "./canvas.ts";
 import type { At } from "./cues.ts";
 import { clamp, ease, lerp, noise, ramp, type EaseName } from "./math.ts";
+import { SEATS } from "./props.ts";
 import { POSES, type PoseName } from "./rig.ts";
 import { at, easeOf, FRAMES, list, named, num, one, optNum, optOne, reqNum, text, optText } from "./schema.ts";
 
@@ -33,28 +34,44 @@ export const itemBase = (y: number) => ({
   x: num(-40, 140, 50), y: num(-20, 130, y), scale: num(0.05, 6, 1), rotate: num(-360, 360, 0),
   facing: one(["left", "right", "viewer", "away"], "right"),
   layer: one(["back", "mid", "front"], "mid"),
-  actions: list(ActionSchema, 16),
+  rides: optText(24), actions: list(ActionSchema, 16),
 });
 export type Dir = "left" | "right" | "viewer" | "away";
 export interface ItemState {
-  x: number; y: number; scale: number; rot: number; alpha: number; clip: number;
+  x: number; y: number; scale: number; /** scale without popping in or out, for the camera */ size: number; rot: number; alpha: number; clip: number;
   flip: 1 | -1; dir: Dir; from: PoseName; pose: PoseName; mix: number; feel: Feel; set: number; say: { text: string; p: number; left: number } | null; moving: boolean;
 }
-interface Item { x: number; y: number; scale: number; rotate: number; facing: Dir; actions: Action[]; pose?: PoseName; feel?: Feel; set?: number }
-const GAITS = ["walk", "run", "sneak", "crawl"];
+interface Item { /** never walks: something carries it */ carried?: boolean; x: number; y: number; scale: number; rotate: number; facing: Dir; actions: Action[]; pose?: PoseName; feel?: Feel; set?: number }
+const GAITS = ["walk", "run", "sneak", "crawl"], LIMP = ["fall", "hang", "float", "lie"];
+/** A move through the air, rather than over the ground or up a stair: nobody walks it. */
+const aloft = (x0: number, y0: number, x1: number, y1: number) => (y0 < 50 && y1 < 50) || (y1 < y0 - 4 && (y0 - y1) * H > Math.abs(x1 - x0) * W * 1.2);
+/** Who is carried by what: an item that `rides` another, or a person given the same flight as the plane, boat or sack they are in. -1 for everybody on their own feet. */
+export const carriers = (items: any[]): number[] => items.map((it, i) => {
+  if (it.rides) { const j = items.findIndex((q, k) => k !== i && q.id === it.rides); return j >= 0 && items[j].rides ? -1 : j; }
+  if (!it.kind) return -1; const mine = it.actions.filter((a: any) => a.do === "move" && a.gait === "auto"); if (!mine.length) return -1;
+  return items.findIndex((q) => !q.kind && Math.abs(q.x - it.x) <= 16 && Math.abs(q.y - it.y) <= 16 && mine.every((a: any) => q.actions.some((b: any) => b.do === "move" && b.at === a.at && Math.abs((b.x ?? q.x) - (a.x ?? it.x)) <= 14 && Math.abs((b.y ?? q.y) - (a.y ?? it.y)) <= 14 && aloft(q.x, q.y, b.x ?? q.x, b.y ?? q.y))));
+});
+/** Whether riders sit in this, behind its side, or only move along with it. */
+export const seated = (it: any) => SEATS[it?.prop] !== undefined;
+/** Puts riders where their carrier takes them. */
+export const ride = (items: any[], st: ItemState[], lead: number[], height: (it: any, s: ItemState) => number) => lead.forEach((j, i) => {
+  if (j < 0) return; const s = st[i]!, L = st[j]!, a = items[i], b = items[j], own = a.actions.some((x: any) => x.do === "scale"), k = L.scale / b.scale, free = a.rides ? [s.x - a.x, s.y - a.y] : [0, 0];
+  s.x = L.x + (a.x - b.x) * k + free[0]!; s.y = L.y + (a.y - b.y) * k + free[1]!; if (!own) { s.scale *= k; s.size *= k; } s.alpha *= L.alpha; s.moving = false;
+  const seat = SEATS[b.prop]; if (seat !== undefined && a.kind) { const h = height(b, L); s.x = L.x + clamp(s.x - L.x, (-h * 12) / W, (h * 12) / W); s.y = L.y - (seat * h * 100) / H; if (s.dir !== "viewer" && s.dir !== "away") { s.flip = L.flip; s.dir = L.dir; } }
+});
 
 /** State of an item at time t: a pure function of the action list. */
 export const actAt = (it: Item, t: number, cue: (a: At) => number, seed: number): ItemState => {
   const rest = it.pose ?? "stand";
-  const st: ItemState = { x: it.x, y: it.y, scale: it.scale, rot: it.rotate, alpha: 1, clip: 0, flip: it.facing === "left" ? -1 : 1, dir: it.facing, from: rest, pose: rest, mix: 1, feel: it.feel ?? "blank", set: it.set ?? 0, say: null, moving: false };
+  const st: ItemState = { x: it.x, y: it.y, scale: it.scale, size: it.scale, rot: it.rotate, alpha: 1, clip: 0, flip: it.facing === "left" ? -1 : 1, dir: it.facing, from: rest, pose: rest, mix: 1, feel: it.feel ?? "blank", set: it.set ?? 0, say: null, moving: false };
   const acts = it.actions.map((a) => ({ a: a as any, s: cue(a.at) })).sort((p, q) => p.s - q.s);
   if (acts.find(({ a }) => a.do === "appear" || a.do === "vanish")?.a.do === "appear") st.alpha = 0;
-  let still = rest;
+  let still = rest, pop = 1;
   const enter = (how: string, p: number) => { // p: 0 hidden .. 1 fully there
     const e = ease("smooth", p);
     if (how === "cut") st.alpha = p > 0 ? 1 : 0;
     else if (how === "fade") st.alpha = e;
-    else if (how === "pop") { st.alpha = p > 0 ? 1 : 0; st.scale *= Math.max(0.01, ease("back", p)); }
+    else if (how === "pop") { st.alpha = p > 0 ? 1 : 0; const k = Math.max(0.01, ease("back", p)); st.scale *= k; pop *= k; }
     else if (how === "rise") { st.alpha = p > 0 ? 1 : 0; st.clip = 1 - e; }
     else { st.alpha = p > 0 ? 1 : 0; const o = 1 - ease(how === "drop" ? "bounce" : "out", p); if (how === "drop") st.y -= o * 90; else st.x += (how === "left" ? -1 : 1) * o * 95; }
   };
@@ -66,7 +83,7 @@ export const actAt = (it: Item, t: number, cue: (a: At) => number, seed: number)
         const e = ease(a.ease as EaseName, p), dx = (a.x ?? st.x) - st.x, dy = (a.y ?? st.y) - st.y;
         if (Math.abs(dx) > 1 && st.dir !== "viewer" && st.dir !== "away") { st.flip = dx < 0 ? -1 : 1; st.dir = dx < 0 ? "left" : "right"; }
         const speed = Math.hypot(dx, dy) / a.dur;
-        const gait = a.gait === "auto" ? (speed > 42 ? "run" : "walk") : a.gait;
+        const gait = a.gait === "auto" ? (it.carried || LIMP.includes(still) || aloft(st.x, st.y, st.x + dx, st.y + dy) ? "glide" : speed > 42 ? "run" : "walk") : a.gait;
         if (GAITS.includes(gait)) { if (p < 1) { st.from = still; st.pose = gait as PoseName; st.mix = clamp((t - s) / 0.15); } else { st.from = gait as PoseName; st.pose = still; st.mix = ramp(t, s + a.dur, 0.18); } }
         st.moving = p < 1; st.x += dx * e; st.y += dy * e;
         break;
@@ -74,7 +91,7 @@ export const actAt = (it: Item, t: number, cue: (a: At) => number, seed: number)
       case "pose": st.from = st.mix >= 1 ? st.pose : st.from; if (st.from === a.pose) st.from = still; st.pose = a.pose; st.mix = ease("out", p); still = a.pose; break;
       case "face": st.dir = a.dir; if (a.dir === "left") st.flip = -1; if (a.dir === "right") st.flip = 1; break;
       case "appear": enter(a.how, a.dur ? p : 1); break;
-      case "vanish": enter(a.how, a.dur ? 1 - p : 0); break;
+      case "vanish": if (a.how === "pop" && a.dur) { st.alpha *= p < 1 ? 1 : 0; const k = Math.max(0.01, 1 - p * p); st.scale *= k; pop *= k; } else enter(a.how, a.dur ? 1 - p : 0); break;
       case "scale": st.scale = lerp(st.scale, a.to, ease(a.ease, p)); break;
       case "rotate": st.rot = lerp(st.rot, a.to, ease(a.ease, p)); break;
       case "shake": if (p < 1) { const k = a.amount * (1 - p * 0.6); st.x += noise(t * 26, seed) * k * 1.1; st.y += noise(t * 26, seed + 9) * k * 0.6; } break;
@@ -85,7 +102,7 @@ export const actAt = (it: Item, t: number, cue: (a: At) => number, seed: number)
       case "set": st.set = lerp(st.set, a.to, ease("smooth", p)); break;
     }
   }
-  return st;
+  st.size = st.scale / pop; return st;
 };
 /** When actions deserve a sound: [seconds, action]. */
 export const actionTimes = (items: { actions: Action[] }[], cue: (a: At) => number) => items.flatMap((i) => i.actions.map((a) => ({ t: cue(a.at), a: a as any })));
@@ -147,13 +164,13 @@ export const keepReadable = (cam: Cam, list: Readable[]): Cam => {
   return c;
 };
 /** Shared layout check for the two staged styles. */
-export const checkStage = (at: (t: number) => { cam: Cam; readable: Readable[]; actors: Readable[] }, dur: number): string[] => {
+export const checkStage = (at: (t: number) => { cam: Cam; readable: Readable[]; actors: Readable[] }, dur: number, /** the picture is aimed at one thing on purpose, so others may be out of it */ aimed = false): string[] => {
   const out: string[] = [], n = 8, seen = new Map<string, { life: number; cut: number; gone: number; low: number; hid: number; by: string; kind: string }>();
   for (let k = 1; k <= n; k++) { const { cam, readable, actors } = at((k / n) * dur * 0.999); for (const [kind, l] of [["text", readable], ["actor", actors]] as const) for (const r of l) {
     if (r.alpha < 0.3) continue; const e = seen.get(kind + r.name) ?? { life: 0, cut: 0, gone: 0, low: 0, hid: 0, by: "", kind }, b = onScreen(cam, r), vx = (Math.min(W, b.x1) - Math.max(0, b.x0)) / Math.max(1, b.x1 - b.x0), vy = (Math.min(H * 0.655, b.y1) - Math.max(0, b.y0)) / Math.max(1, b.y1 - b.y0); e.life++; if (vx <= 0.05 || (b.y1 < 0 || b.y0 > H)) e.gone++; else if (vx < 0.8) e.cut++; if (vx > 0.05 && vy < 0.35) e.low++;
     if (kind === "text") for (const a of actors) { if (a.alpha < 0.6 || a.depth < r.depth) continue; const q = onScreen(cam, a), ov = Math.max(0, Math.min(b.x1, q.x1) - Math.max(b.x0, q.x0)) * Math.max(0, Math.min(b.y1, q.y1) - Math.max(b.y0, q.y0)); if (ov > 0.45 * (b.x1 - b.x0) * (b.y1 - b.y0)) { e.hid++; e.by = a.name; break; } }
     seen.set(kind + r.name, e); } }
-  for (const [key, e] of seen) { const name = key.slice(e.kind.length); if (e.life < 2) continue;
+  for (const [key, e] of seen) { const name = key.slice(e.kind.length); if (e.life < 2 || (aimed && e.kind === "actor")) continue;
     if (e.gone === e.life) out.push(`${name} is never in the picture; bring its x into 10..85 or point the camera at it`);
     else if (e.kind === "text" && (e.cut + e.gone) / e.life > 0.4) out.push(`${name} is cut off by the edge of the frame; use a smaller scale or camera zoom, or move it nearer the middle (x 30..65)`);
     else if (e.kind === "text" && e.hid / e.life > 0.6) out.push(`${name} is hidden behind ${e.by}; move one of them at least 20 in x`);
