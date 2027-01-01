@@ -10,7 +10,7 @@ guardrails:
   - No jokes at the expense of victims of atrocities or of any ethnic, religious or national group.
   - Do not imitate any existing creator's characters, catchphrases or voice.
 style: stick-deadpan
-voice: { id: bm_george, speed: 1.08 }
+voice: { id: bm_george, speed: 1.15 }
 formats:
   - { id: escalating-mistake, description: "One small decision that keeps getting worse." }
   - { id: unlikely-person, description: "A short biography of someone who should not have succeeded." }
