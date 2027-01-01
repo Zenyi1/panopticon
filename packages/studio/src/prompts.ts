@@ -283,7 +283,7 @@ Answer:
 - "swipe": the shot where you would most likely swipe away, as "beat" (its id) and "why"; null only if you would truly stay to the end.${child ? `
 - "answer": the answer to the question the video asks, in your own words, as you would say it to that friend.
 - "because": why it is true, in your own words, not the video's. Say what you saw happen that makes it so. If you only remember the sentence but not why it is true, say so.
-- "lost": every place where you lost the thread, each with "beat" and "why": a word you do not use, a thing on the board you did not know the point of, a step you had to take on trust, something you would have had to remember from earlier, two things happening at once. "I followed, but only just" counts. Leave it empty only if you really kept up all the way; do not invent any.` : explains ? `
+- "lost": the places where the thread broke: afterwards you could not say what happened there or why it was done. Each with "beat" and "why". Be honest in both directions: do not hide one, do not invent one.\n- "hard": the places you did follow, but had to work for: too quick, too much on the board, an odd word, something to remember from earlier. Each with "beat" and "why". A place is in one list or the other, never both; both may be empty.` : explains ? `
 - "explain": the video set out to tell or explain something. Say it back in one sentence, as you would to a friend: what is the answer or what happened, and why? If you cannot, say what you are left unsure of.
 - "lost": the steps you could not follow on one hearing, each with "beat" and "why". Only real gaps, where the next thing did not follow for you or a word meant nothing to you; empty if you kept up.` : ""}`,
   prompt: `# The video

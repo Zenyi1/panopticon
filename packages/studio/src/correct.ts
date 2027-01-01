@@ -5,12 +5,12 @@ import type { StudioDeps } from "./deps.ts";
 import { applyFixes, toPlace } from "./places.ts";
 import { correctPrompt, flagText, type Flag } from "./prompts.ts";
 import { lengthRange, predictSeconds } from "./text.ts";
-import { viewingKey, watch, type Viewing } from "./viewer.ts";
+import { accepted, viewingKey, watch, type Viewing } from "./viewer.ts";
 import { isLayout, problemsWith, repair, writeContext } from "./write.ts";
 
 export const MAX_ROUNDS = 3;
 /** Kept with the video, so a crash neither repeats a paid judgement nor grants extra rounds. */
-export interface Correcting { judged?: Judgement & { key: string }; /** what a first-time viewer made of the ending */ watched?: Viewing; /** targeted rounds used on this text */ rounds?: number; /** the text that carries the checker's own wording */ final?: string }
+export interface Correcting { judged?: Judgement & { key: string }; /** what a first-time viewer made of the ending */ watched?: Viewing; /** no rewrite is left, so small flaws in an explanation are only recorded */ lenient?: boolean; /** targeted rounds used on this text */ rounds?: number; /** the text that carries the checker's own wording */ final?: string }
 /** `structural`: only a rewrite helps. `ending`: the story does not land and has to be rebuilt. `refused`: corrections did not make it accurate and within the rules. */
 export interface Settled { script: Script; checks: Check[]; outcome: "ok" | "structural" | "ending" | "refused" }
 
@@ -51,7 +51,7 @@ export async function settle(store: Store, c: ChannelConfig, video: Video, scrip
     const similar = similarityChecks(store, c, video.id, s), key = judgedPart(c, s);
     if (similar.some((x) => !x.passed)) return { script: s, checks: similar, outcome: "structural" };
     if (state.get().watched?.key !== viewingKey(c, video.traits, s)) state.save({ watched: await watch(c, video.traits, s, d) });
-    const viewed = state.get().watched!.checks;
+    const seen = state.get().watched!, viewed = state.get().lenient && !seen.blocked ? accepted(seen) : seen.checks;
     if (viewed.some((x) => !x.passed)) return { script: s, checks: [...similar, ...viewed], outcome: "ending" };
     if (state.get().judged?.key !== key) state.save({ judged: { key, ...await judge(c, s, d) } });
     const { checks, flags } = state.get().judged!, all = [...similar, ...viewed, ...checks];

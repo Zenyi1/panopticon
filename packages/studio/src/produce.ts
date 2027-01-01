@@ -5,9 +5,11 @@ import { mediaChecks, verdict, durationCheck, type Check } from "./checks.ts";
 import { MAX_ROUNDS, settle, type Correcting } from "./correct.ts";
 import { withDefaults, type StudioDeps } from "./deps.ts";
 import type { Hook } from "./hooks.ts";
+import { isExplainer } from "./explainer.ts";
 import { takeLease } from "./lease.ts";
 import { activityProblems, paceCheck } from "./pacing.ts";
 import { hashOf, lengthRange, narrationOf, readingSpeed, recordPace, spokenWords, wpmRange } from "./text.ts";
+import { clearer, type Viewing } from "./viewer.ts";
 import { isLayout, lengthProblem, problemsWith, QualityError, repair, rewrite, tidy, writeContext, writeScript, type Draft } from "./write.ts";
 
 const WORKING: VideoStatus[] = ["scripting", "voicing", "rendering", "checking"];
@@ -21,7 +23,7 @@ const MINUTE = 60_000;
 const isOutage = (m: string) => /claude (exited|error|timed out)|ENOENT|not set up on this computer|could not start|ENOSPC|EAI_AGAIN/i.test(m);
 
 /** Progress that must survive a crash, next to the video's files. */
-interface Work extends Correcting { draft?: Draft; /** notes for the one automatic rewrite */ redo?: string[]; redone?: boolean; /** the redo is about the ending, so the whole story may change */ rebuild?: boolean; endings?: number; /** the opening that won, kept through rewrites */ hook?: Hook; /** reading speed this video started with */ base?: number; speed?: number; fits?: number; voiced?: { key: string; narration: Narration }; rendered?: { key: string; filePath: string; thumbnailPath: string; durationSec: number } }
+interface Work extends Correcting { draft?: Draft; /** notes for the one automatic rewrite */ redo?: string[]; redone?: boolean; /** the redo is about the ending, so the whole story may change */ rebuild?: boolean; endings?: number; /** the explanation that viewers followed best so far */ best?: { script: Script; viewing: Viewing }; /** the opening that won, kept through rewrites */ hook?: Hook; /** reading speed this video started with */ base?: number; speed?: number; fits?: number; voiced?: { key: string; narration: Narration }; rendered?: { key: string; filePath: string; thumbnailPath: string; durationSec: number } }
 
 class Stopped extends Error {}
 
@@ -64,7 +66,7 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
     if (work.redone && !pending) { move(from, report); fail(`Did not pass after one rewrite. ${reasons.join(" ")}`); return; }
     say(`"${current().title}" ${fix === "script" ? "needs a rewrite" : "will be rendered again"}: ${reasons.join(" ")}`.slice(0, 600), "warn");
     if (fix === "render") { save({ redone: true, voiced: undefined, rendered: undefined }); move(from, { ...report, status: "voicing", attempts: 0 }); }
-    else { save({ redone: true, redo: reasons, rebuild: false, draft: undefined, fits: 0, speed: undefined }); move(from, { ...report, status: "scripting", attempts: 0 }); }
+    else { save({ redone: true, redo: reasons, rebuild: false, best: undefined, draft: undefined, fits: 0, speed: undefined }); move(from, { ...report, status: "scripting", attempts: 0 }); }
   };
   /** Judges the text and repairs flagged lines in place. Null when that ended this stage. */
   const settled = async (from: VideoStatus, script: Script) => {
@@ -75,10 +77,20 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
       const quality = { passed: false, checks: r.checks }, used = work.endings ?? 0;
       // a rewrite already asked for but not begun, because the app closed in between, is not counted again
       const pending = work.rebuild && work.redo !== undefined;
+      const now = { script: r.script, viewing: work.watched! }, best = isExplainer(channel) ? clearer(work.best, now) : now;
+      if (used >= MAX_ENDINGS && !pending && !work.lenient && !best.viewing.blocked) {
+        say(`"${best.script.title}" is kept as the clearest of ${used + 1} versions, with a remark: ${verdict(best.viewing.checks).reasons.join(" ")}`);
+        // the text is stored first: a crash in between only repeats this choice
+        save({ best, watched: best.viewing });
+        move(from, { script: best.script, title: best.script.title, status: "voicing", attempts: 0 });
+        save({ lenient: true, rounds: 0, final: undefined, fits: 0, speed: undefined, base: undefined });
+        return null;
+      }
       if (used >= MAX_ENDINGS && !pending) { move(from, { quality }); fail(`Viewers still do not get it after ${MAX_ENDINGS} rewrites. ${reasons.join(" ")}`); return null; }
       say(`"${script.title}" needs a rewrite: ${reasons.join(" ")}`.slice(0, 600), "warn");
-      save({ endings: pending ? used : used + 1, redo: work.watched!.notes, rebuild: true, draft: undefined, fits: 0, speed: undefined });
-      move(from, { quality, status: "scripting", attempts: 0 });
+      save({ endings: pending ? used : used + 1, redo: best.viewing.notes, best, rebuild: true, draft: undefined, fits: 0, speed: undefined });
+      // the next version starts from the clearest one, not from a rewrite that made things worse
+      move(from, { quality, script: best.script, title: best.script.title, status: "scripting", attempts: 0 });
     }
     if (r.outcome === "refused") { move(from, { quality: { passed: false, checks: r.checks } }); fail(`Could not be corrected in ${MAX_ROUNDS} rounds. ${reasons.join(" ")}`); }
     return r.outcome === "ok" ? r : null;

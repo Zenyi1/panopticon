@@ -82,11 +82,39 @@ test("explainers: answer and reason are both needed; the strict judge is not the
   assert.match(r.quality!.checks.find((c) => c.name === "Pace")!.detail, /\(160 to 180\)/);
   assert.ok((r.script as Planned).plan, "the plan is kept with the script");
 });
-test("one lost step is too many for an explanation, and allowed once in a true story", async () => {
-  const lost = (k: number) => (w: World) => { w.answers.watch = () => seen({ lost: Array(k).fill({ beat: "b2", why: "only just followed" }) }); };
-  const one = await go((w) => { explains(w); lost(1)(w); }, maths); assert.equal(one.r.status, "failed"); assert.match(one.r.error!, /Understood.*Lost at b2: only just followed/);
-  assert.equal((await go(lost(1), { niche: "strange history" })).r.status, "ready");
-  assert.equal((await go(lost(2), { niche: "strange history" })).r.status, "failed");
+const spots = (k: number, why = "what is that line") => Array.from({ length: k }, (_, i) => ({ beat: `b${i + 2}`, why }));
+/** Every rewrite is a new text, so the viewer is asked about each. */
+const rewrites = (w: World) => { explains(w); w.answers.revise = (n) => { const s = explained(); return { ...s, title: `Version ${n}`, beats: s.beats.map((b, i) => i === 3 ? { ...b, narration: script(185, 4 + n).beats[3]!.narration } : b) }; }; };
+test("one lost step always means a rewrite; when none are left it is a remark, on the version followed best", async () => {
+  const { r, w } = await go((w) => { rewrites(w); w.answers.watch = (n) => seen({ lost: spots([2, 1, 3][n - 1]!) }); }, maths);
+  assert.equal(r.status, "ready", r.error ?? ""); assert.deepEqual([count(w, "revise"), count(w, "watch")], [3, 3]);
+  assert.equal(r.title, "Version 2"); assert.match(r.quality!.checks.find((c) => c.name === "Understood")!.detail, /^Accepted with a remark.*Lost at b2/);
+  const good = await go((w) => { rewrites(w); w.answers.watch = (n) => seen({ lost: spots(n === 1 ? 1 : 0) }); }, maths);
+  assert.equal(good.r.title, "Version 2"); assert.equal(count(good.w, "revise"), 2); assert.match(good.r.quality!.checks.find((c) => c.name === "Understood")!.detail, /^Explained/);
+});
+test("two lost steps, or a wrong answer or reason, block for good", async () => {
+  const two = await go((w) => { rewrites(w); w.answers.watch = () => seen({ lost: spots(2) }); }, maths);
+  assert.equal(two.r.status, "failed"); assert.match(two.r.error!, /Understood.*Lost at b2/);
+  for (const o of [{ answer: false, reason: true }, { answer: true, reason: false }]) assert.equal((await go((w) => { rewrites(w); w.answers.child = () => ({ ...o, why: "no" }); }, maths)).r.status, "failed");
+});
+test("having to work for it never asks for a rewrite, but guides one", async () => {
+  const hard = await go((w) => { rewrites(w); w.answers.watch = () => seen({ hard: spots(3, "quick") }); }, maths);
+  assert.equal(hard.r.status, "ready", hard.r.error ?? ""); assert.equal(count(hard.w, "revise"), 1); assert.match(hard.r.quality!.checks.find((c) => c.name === "Understood")!.detail, /Lost nowhere\. Had to work at b2: quick/);
+  const both = await go((w) => { rewrites(w); w.answers.watch = (n) => seen(n === 1 ? { lost: spots(1), hard: [{ beat: "b9", why: "a mouthful" }] } : {}); }, maths);
+  assert.match(promptOf(both.w, "revise", 1), /b9: a mouthful \(the viewer followed, but had to work/);
+});
+test("a worse rewrite is not built on", async () => {
+  const { w } = await go((w) => { rewrites(w); w.answers.watch = (n) => seen({ lost: spots([1, 3, 0][n - 1]!) }); }, maths);
+  assert.match(promptOf(w, "revise", 2), /"title":"Version 1"/);
+});
+test("the kept version still has to pass the fact check, and its corrections are not undone", async () => {
+  const claim = { claim: "c", verdict: "wrong", quote: "zzz", where: ["b5"], safe: [{ where: "b5", text: "x" }], why: "no" }, fixed = script(185, 9).beats[4]!.narration;
+  const { r, w } = await go((w) => { rewrites(w); w.answers.watch = () => seen({ lost: spots(1) }); w.answers.facts = (n) => ({ claims: [n === 1 ? claim : { claim: "c", verdict: "correct" }] }); w.answers.correct = () => ({ fixes: [{ where: "b5", text: fixed }] }); }, maths);
+  assert.equal(r.status, "ready", r.error ?? ""); assert.equal(count(w, "facts"), 2); assert.equal(r.script!.beats[4]!.narration, fixed);
+});
+test("true stories keep their own bar: one lost step passes, two do not", async () => {
+  const of = (k: number) => go((w) => { w.answers.watch = () => seen({ lost: spots(k) }); }, { niche: "strange history" });
+  assert.equal((await of(1)).r.status, "ready"); assert.equal((await of(2)).r.status, "failed");
 });
 test("explainers have their own shape and calmer pace; told stories keep theirs", async () => {
   const c = channel(maths), of = (s: Planned) => problemsWith(store(), c, s, world().deps), s = explained(), plan = s.plan!;
