@@ -6,8 +6,8 @@ import { MOODS, scenes } from "./scenes.ts";
 export const chalkVector: StyleDef = {
   id: "chalk-vector", name: "Chalk Vector",
   description: "Visual maths on a dark board: exact geometry drawn in clean chalk lines, graphs, morphing shapes, cut-and-slide proofs and equations written symbol by symbol.",
-  theme: { board: "#113b34", chalk: "#fbf6e6", yellow: "#ffd029", coral: "#ff6242", blue: "#45b8ff", green: "#7be34a", pink: "#ff7dbb" },
-  themeHelp: "board, chalk, yellow, coral, blue, green, pink",
+  theme: { board: "#113b34", chalk: "#fbf6e6", yellow: "#ffd029", coral: "#ff6242", blue: "#45b8ff", green: "#7be34a", pink: "#ff7dbb", chocolate: "#70401c", wood: "#c48a4e", bread: "#efc191", dark: "#080d0c" },
+  themeHelp: "board, chalk, yellow, coral, blue, green, pink (for lines, writing and fills); chocolate, wood, bread, dark (solid, for fills only)",
   guide: `## Directing this style
 - The picture does the proving. One idea per shot, and something must be changing while it is explained: never talk over a finished diagram.
 - Every 1.5 to 2 seconds something new must be drawn, moved, recoloured, measured or looked at more closely. Put each on a quoted word. Quiet stretches get a push-in and a light on the newest object for you; \`still: true\` turns that off.
@@ -16,6 +16,8 @@ export const chalkVector: StyleDef = {
 - Use \`stage\` for your own diagrams (most shots). The other templates each demonstrate one kind of thing well; use each at most twice and do not open every episode with \`question\`.
 - Continuity makes a proof feel like one evolving drawing: repeat an object with the same place, size and colour at the start of the next shot (\`dur: 0\` makes it already there), then change it.
 - Colour carries meaning. Give a quantity one colour and use it for the shape, its label and its symbol in the equation (\\color{yellow}{a}).
+- Real things get their real colour. \`fill\` also takes solid object colours: \`chocolate\` (brown: chocolate, earth, coffee), \`wood\` (planks, tables, boxes), \`bread\` (bread, biscuit, skin, sand) and \`dark\` (almost black: dark tiles, holes, night). Draw the outline in \`chalk\`. They hide what is behind them, so list them before what lies on top.
+- A colour word in the narration must match what is on screen at that moment: "the dark squares" need \`fill: "dark"\` or \`"chocolate"\`, "yellow" needs yellow, "red" is coral, "brown" is chocolate or wood, "white" is chalk, "grey" is \`dim\`. \`dim\` is a pale grey, never dark.
 - Say it in plain words in the narration; put at most a few symbols on screen. Check every number and every coordinate: shapes are drawn exactly as given, so a wrong length is a wrong proof.
 - Maths strings use a LaTeX subset: ^ _ \\frac \\sqrt \\sum \\int \\lim \\binom \\pi Greek \\times \\cdot \\pm \\le \\ge \\ne \\approx \\infty \\to \\Rightarrow \\ldots \\text{...} \\color{name}{...}. Remember to double the backslashes in JSON.
 - fn accepts x, k, numbers, + - * / ^, sin cos tan exp ln log sqrt abs floor pi e.

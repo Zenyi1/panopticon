@@ -12,6 +12,11 @@ export const U = 94, OX = 520, OY = 700;
 export const B = (p: readonly [number, number] | P): P => [OX + p[0] * U, OY - p[1] * U];
 export const COLORS = ["chalk", "yellow", "coral", "blue", "green", "pink", "dim"] as const;
 export type Color = (typeof COLORS)[number];
+/** Colours of real things. They are painted solid, and only as fills: most are too dark to write with on the board. */
+export const SOLIDS = ["chocolate", "wood", "bread", "dark"] as const;
+export const FILLS = ["none", ...COLORS, ...SOLIDS] as const;
+/** How thickly a fill colour is laid on. */
+export const bodyOf = (c: string) => ((SOLIDS as readonly string[]).includes(c) ? 0.84 : 0.5);
 export const ink = (th: Theme, c: string): string => (c === "dim" ? mix(th.board!, th.chalk!, 0.68) : (th[c] ?? th.chalk!));
 export const colorOf = (def: Color) => one(COLORS, def);
 export const PAIR = z.tuple([z.number().min(-60).max(60), z.number().min(-60).max(60)]);
@@ -31,9 +36,9 @@ const wobble = (pts: P[], w: number): P[] => {
 export const chalk = (g: G, pts: P[], o: Stroke) => {
   const p = o.p ?? 1; if (hand.mute || p <= 0 || pts.length < 2) return; const w = (o.w ?? 7) * FAT;
   if (o.fill && (o.fillAlpha ?? 0.3) > 0) saved(g, () => {
-    trace(g, pts, true); const a = Math.min(1, (o.fillAlpha ?? 0.3) * 1.2) * clamp(p * 2 - 1), b = bounds([pts]), gap = o.hatch ? 24 : 17;
+    trace(g, pts, true); const a = Math.min(1, (o.fillAlpha ?? 0.3) * 1.2) * clamp(p * 2 - 1), b = bounds([pts]), gap = o.hatch ? 24 : 17, solid = a > 0.9;
     if (!o.hatch) { g.save(); g.globalAlpha *= a; g.fillStyle = o.fill!; g.fill(); g.restore(); }
-    if ((o.hatch || (b.w > 90 && b.h > 90)) && !hand.probing) { g.clip(); g.strokeStyle = o.fill!; g.globalAlpha *= clamp(a * (o.hatch ? 2.2 : 0.75)); g.lineWidth = o.hatch ? 7 : 9; g.beginPath(); for (let d = -b.h, i = 0; d < b.w; d += gap, i++) { const j = noise(i * 0.9, Math.floor(hand.t * 4) % 5) * 5; g.moveTo(b.x0 + d + j, b.y1); g.lineTo(b.x0 + d + b.h - j, b.y0); } g.stroke(); }
+    if ((o.hatch || (b.w > 90 && b.h > 90)) && !hand.probing) { g.clip(); g.strokeStyle = solid && !o.hatch ? mix(o.fill!, "#ffe2b8", 0.16) : o.fill!; g.globalAlpha *= solid && !o.hatch ? 0.5 : clamp(a * (o.hatch ? 2.2 : 0.75)); g.lineWidth = o.hatch ? 7 : 9; g.beginPath(); for (let d = -b.h, i = 0; d < b.w; d += gap, i++) { const j = noise(i * 0.9, Math.floor(hand.t * 4) % 5) * 5; g.moveTo(b.x0 + d + j, b.y1); g.lineTo(b.x0 + d + b.h - j, b.y0); } g.stroke(); }
   });
   if (w <= 0) return;
   const q = partial(wobble(pts, w), p), shut = p >= 1 && !!o.close; g.lineCap = g.lineJoin = "round"; g.strokeStyle = o.color;

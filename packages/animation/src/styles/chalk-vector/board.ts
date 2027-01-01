@@ -8,11 +8,11 @@ import { bounds, ellipse, morph, parseSvgPath, regular, sampleN, spline } from "
 import { PROPS, propOf } from "../../engine/props.ts";
 import { at, easeOf, list, named, num, one, optAt, optNum, optText, reqNum, svgPath, text } from "../../engine/schema.ts";
 import type { DirectCtx, Directed, SceneCtx, Sfx, SoundCtx, Theme } from "../../engine/style.ts";
-import { applyView, type Box, type View, inked, AREA, arrow, B, chalk, colorOf, COLORS, disc, hand, ink, lengthOf, PAIR, setting, tex, texStr, U, viewAt, words, type Color } from "./draw.ts";
+import { applyView, type Box, type View, inked, AREA, arrow, B, chalk, bodyOf, colorOf, COLORS, disc, FILLS, hand, ink, lengthOf, PAIR, setting, tex, texStr, U, viewAt, words, type Color } from "./draw.ts";
 
 export const fnStr = z.string().min(1).max(100).superRefine((s, c) => { try { parseExpr(s); } catch (e) { c.addIssue({ code: "custom", message: `is not usable: ${(e as Error).message}` }); } });
 const base = (color: Color = "chalk") => ({ id: optText(24), color: colorOf(color), draw: optAt, dur: num(0, 12, 0.9), how: one(["write", "fade", "pop", "grow", "hidden"], "write") });
-const shape = { fill: one(["none", ...COLORS], "none"), hatch: z.boolean().default(false), dashed: z.boolean().default(false), width: num(0, 20, 8) };
+const shape = { fill: one(FILLS, "none"), hatch: z.boolean().default(false), dashed: z.boolean().default(false), width: num(0, 20, 8) };
 const T = <N extends string, S extends z.ZodRawShape>(type: N, s: S) => z.strictObject({ type: z.literal(type), ...s } as { type: z.ZodLiteral<N> } & S);
 export const ObjectSchema = named("BoardObject", z.discriminatedUnion("type", [
   T("dot", { at: PAIR, r: num(0.03, 1.5, 0.12), label: texStr(30).optional(), ...base("yellow") }),
@@ -38,7 +38,7 @@ const who = z.union([text(24), z.array(text(24)).min(1).max(30)]), dur = num(0, 
 export const StepSchema = named("BoardStep", z.discriminatedUnion("do", [
   step("move", { target: who, by: PAIR.optional(), to: PAIR.optional(), dur, ease: eased }), step("rotate", { target: who, by: reqNum(-3600, 3600), about: PAIR.optional(), dur, ease: eased }),
   step("scale", { target: who, to: reqNum(0, 20), dur, ease: eased }), step("morph", { target: text(24), into: text(24), dur, ease: eased }),
-  step("recolor", { target: who, color: one(COLORS), dur }), step("fill", { target: who, color: one(["none", ...COLORS]), dur }), step("fade", { target: who, to: num(0, 1, 0), dur }), step("erase", { target: who, dur }),
+  step("recolor", { target: who, color: one(COLORS), dur }), step("fill", { target: who, color: one(FILLS), dur }), step("fade", { target: who, to: num(0, 1, 0), dur }), step("erase", { target: who, dur }),
   step("pulse", { target: who, dur }), step("spotlight", { target: who, dur: num(0, 30, 2) }), step("follow", { target: text(24), along: text(24), from: num(0, 1, 0), to: num(0, 1, 1), dur, ease: eased }),
   step("set-k", { target: text(24), to: reqNum(-100, 100), dur, ease: eased }), step("rewrite", { target: text(24), tex: texStr(), dur }), step("camera", { x: num(-8, 8, 0), y: num(-10, 8, 0), zoom: num(0.3, 8, 1), dur: num(0, 20, 1.4), ease: eased }),
 ]));
@@ -76,8 +76,8 @@ const middle = (o: Obj): P => { switch (o.type) { case "dot": case "math": case 
 export const startOf = (p: BoardParams, i: number, dur: number, cue: (a: any) => number) => { const o = p.objects[i]!; const cut = cue("@0"); return o.draw === undefined ? o.dur === 0 ? Math.min(0, cut) : cut < -0.01 && !(p as any).fresh?.includes("objects") ? cut + i * 0.02 : Math.min(dur * 0.6, i * 0.22) : cue(o.draw); };
 /** Everything a script did to one object by time t. */
 const stateAt = (p: BoardParams, i: number, t: number, cue: (a: any) => number, th: Theme) => {
-  const o = p.objects[i]!, st = { dx: 0, dy: 0, rot: 0, scale: 1, alpha: 1, erase: 0, pulse: 0, dim: 0, color: ink(th, o.color), fill: "fill" in o && o.fill !== "none" ? ink(th, o.fill) : "", fillA: "fill" in o && o.fill !== "none" ? 1 : 0, k: o.type === "graph" ? o.k : 1, into: null as Obj | null, m: 0, along: null as { id: string; u: number } | null, tex: null as { from: string; to: string; p: number } | null };
-  const id = o.id, hit = (w: string | string[]) => w === `#${i}` || id !== undefined && (Array.isArray(w) ? w.includes(id) : w === id), c = middle(o);
+  const o = p.objects[i]!, st = { dx: 0, dy: 0, rot: 0, scale: 1, alpha: 1, erase: 0, pulse: 0, dim: 0, color: ink(th, o.color), fill: "fill" in o && o.fill !== "none" ? ink(th, o.fill) : "", fillA: "fill" in o && o.fill !== "none" ? 1 : 0, body: bodyOf("fill" in o ? o.fill : "none"), k: o.type === "graph" ? o.k : 1, into: null as Obj | null, m: 0, along: null as { id: string; u: number } | null, tex: null as { from: string; to: string; p: number } | null };
+  const id = o.id, hit = (w: string | string[]) => w === `#${i}` || id !== undefined && (Array.isArray(w) ? w.includes(id) : w === id) || (Array.isArray(w) && w.includes(`#${i}`)), c = middle(o);
   let cur = o.type === "math" ? o.tex : "";
   for (const { s, a } of p.steps.map((a: any) => ({ a, s: cue(a.at) })).sort((x, y) => x.s - y.s)) {
     if (t < s) break;
@@ -88,9 +88,9 @@ const stateAt = (p: BoardParams, i: number, t: number, cue: (a: any) => number, 
       case "move": { const [tx, ty] = a.to ? [B(a.to)[0] - c[0], B(a.to)[1] - c[1]] : a.by ? [st.dx + a.by[0] * U, st.dy - a.by[1] * U] : [st.dx, st.dy]; st.dx = lerp(st.dx, tx, e); st.dy = lerp(st.dy, ty, e); break; }
       case "rotate": { const r = (-a.by * e * Math.PI) / 180; if (a.about) { const q = B(a.about), x = c[0] + st.dx - q[0], y = c[1] + st.dy - q[1]; st.dx = q[0] + x * Math.cos(r) - y * Math.sin(r) - c[0]; st.dy = q[1] + x * Math.sin(r) + y * Math.cos(r) - c[1]; } st.rot += r; break; }
       case "scale": st.scale = lerp(st.scale, a.to, e); break;
-      case "morph": { const into = p.objects.find((q) => q.id === a.into); if (into) { st.into = into; st.m = e; st.color = mix(st.color, ink(th, into.color), e); if ("fill" in into && into.fill !== "none") { st.fill = st.fill ? mix(st.fill, ink(th, into.fill), e) : ink(th, into.fill); st.fillA = Math.max(st.fillA, e); } } break; }
+      case "morph": { const into = p.objects.find((q) => q.id === a.into); if (into) { st.into = into; st.m = e; st.color = mix(st.color, ink(th, into.color), e); if ("fill" in into && into.fill !== "none") { st.fill = st.fill ? mix(st.fill, ink(th, into.fill), e) : ink(th, into.fill); st.body = st.fillA ? lerp(st.body, bodyOf(into.fill), e) : bodyOf(into.fill); st.fillA = Math.max(st.fillA, e); } } break; }
       case "recolor": st.color = mix(st.color, ink(th, a.color), e); break;
-      case "fill": if (a.color === "none") st.fillA *= 1 - e; else { st.fill = st.fill ? mix(st.fill, ink(th, a.color), e) : ink(th, a.color); st.fillA = Math.max(st.fillA, e); } break;
+      case "fill": if (a.color === "none") st.fillA *= 1 - e; else { st.body = st.fillA ? lerp(st.body, bodyOf(a.color), e) : bodyOf(a.color); st.fill = st.fill ? mix(st.fill, ink(th, a.color), e) : ink(th, a.color); st.fillA = Math.max(st.fillA, e); } break;
       case "fade": st.alpha = lerp(st.alpha, a.to, e); break;
       case "erase": st.erase = Math.max(st.erase, e); break;
       case "pulse": st.pulse = Math.sin(Math.PI * ramp(t, s, a.dur)); break;
@@ -222,6 +222,8 @@ const construction = (g: G, o: Obj, l: P[], color: string, p: number, lw: number
 const isText = (o: Obj) => o.type === "math" || o.type === "text" || o.type === "counter";
 /** Shapes first, then everything written on top of them with a halo of board colour, so a label is never hidden behind a shape drawn later. */
 const drawObjects = (c: Ctx, lw: number, skip?: Set<number>, seen?: Map<number, number>) => { objectsPass(c, lw, false, skip, seen); objectsPass(c, lw, true, skip, seen); };
+/** What lies inside an empty outline: light on the outline is light on that too. */
+const within = (all: Obj[], i: number) => { const o = all[i]!, ls = isText(o) || ("fill" in o && o.fill !== "none") || !["rect", "circle", "regular", "polygon", "path"].includes(o.type) ? [] : outline(o); if (!ls.length) return []; const b = bounds(ls); return all.flatMap((q, k) => { const [x, y] = middle(q); return k !== i && x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1 ? [`#${k}`] : []; }); };
 /** A path of separate pieces, such as the squares of a board: each piece swells where it stands, so the pattern holds together. */
 const apart = (o: Obj) => { const b = outline(o).map((l) => bounds([l])); return b.length > 1 && b.every((x, i) => b.slice(i + 1).every((y) => !overlap(x, y, 0))); };
 const objectsPass = (c: Ctx, lw: number, lettered: boolean, skip?: Set<number>, seen?: Map<number, number>) => {
@@ -232,11 +234,11 @@ const objectsPass = (c: Ctx, lw: number, lettered: boolean, skip?: Set<number>, 
     if (hand.probing && (st.dx || st.dy)) { const q = middle(o); if (Math.abs(q[0] + st.dx - 520) > 5.8 * U || Math.abs(q[1] + st.dy - 700) > 7 * U) return; } // sent off the board: the camera does not chase it
     const pr = o.how === "write" || o.how === "hidden" ? ease("smooth", raw) * (1 - st.erase) : 1 - st.erase, m = middle(o);
     saved(g, () => { hand.mute = lettered && !isText(o); try {
-      g.globalAlpha = st.alpha * (1 - (hand.probing ? 0 : st.dim * 0.82)) * (o.how === "fade" ? raw : 1) * (lettered ? show : 1); const pop = o.how === "pop" ? Math.max(0.01, ease("back", raw)) : o.how === "grow" ? Math.max(0.001, ease("out", raw)) : 1;
+      g.globalAlpha = st.alpha * (1 - (hand.probing || hand.recalling ? 0 : st.dim * 0.82)) * (o.how === "fade" ? raw : 1) * (lettered ? show : 1); const pop = o.how === "pop" ? Math.max(0.01, ease("back", raw)) : o.how === "grow" ? Math.max(0.001, ease("out", raw)) : 1;
       g.translate(m[0] + st.dx, m[1] + st.dy); g.rotate(st.rot); const loose = o.type === "path" && st.pulse > 0 && apart(o), k = st.scale * pop * (1 + (loose ? 0 : st.pulse * 0.14)); g.scale(k, k); g.translate(-m[0], -m[1]);
       const w = ("width" in o && o.type !== "text" ? o.width : 8) * lw, glow = st.pulse;
       const lab = (tx: string | undefined, x: number, y: number) => { if (tx && lettered) tex(g, tx, x, y, { size: 64, th, color: o.color, halo: true, p: clamp(raw * 2 - 1) }); };
-      if (st.into) { const A = outline(o), Bq = outline(st.into), n = Math.max(A.length, Bq.length), end = middle(st.into); void end; for (let q = 0; q < n; q++) chalk(g, morph(A[q % Math.max(1, A.length)] ?? [m, m], Bq[q % Math.max(1, Bq.length)] ?? [m, m], st.m), { color: st.color, w, fill: st.fill, fillAlpha: st.fillA * 0.5, hatch: "hatch" in o && o.hatch }); return; }
+      if (st.into) { const A = outline(o), Bq = outline(st.into), n = Math.max(A.length, Bq.length), end = middle(st.into); void end; for (let q = 0; q < n; q++) chalk(g, morph(A[q % Math.max(1, A.length)] ?? [m, m], Bq[q % Math.max(1, Bq.length)] ?? [m, m], st.m), { color: st.color, w, fill: st.fill, fillAlpha: st.fillA * st.body, hatch: "hatch" in o && o.hatch }); return; }
       switch (o.type) {
         case "dot": disc(g, B(o.at), o.r * U * Math.min(1, pr * 1.4), st.color, 0.5 + glow); if (o.label) lab(o.label, ...labelAt(o)); break;
         case "line": { const a = B(o.from), b = B(o.to); if (o.arrow === "none") chalk(g, [a, b], { color: st.color, w, p: pr, dash: o.dashed, glow }); else arrow(g, a, b, { color: st.color, w, p: pr, dash: o.dashed, both: o.arrow === "both", glow }); lab(o.label, ...labelAt(o)); break; }
@@ -247,7 +249,7 @@ const objectsPass = (c: Ctx, lw: number, lettered: boolean, skip?: Set<number>, 
         case "text": words(g, o.text, m[0], m[1], { size: o.size * U, max: o.width * U, color: st.color, back: th.board!, p: pr }); break;
         case "counter": { const v = lerp(o.from, o.to, ease("out", ramp(t, s0, o.run))); tex(g, tally(o, v), m[0], m[1], { size: o.size * U, th, color: o.color, halo: true, max: 940 }); break; }
         case "brace": { const l = outline(o)[0]!; chalk(g, l, { color: st.color, w: 6 * lw, p: pr }); lab(o.label, ...labelAt(o)); break; }
-        default: { const ls = loose ? outline(o).map((l) => { const b = bounds([l]), x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2, e = 1 + st.pulse * 0.07; return l.map((q): P => [x + (q[0] - x) * e, y + (q[1] - y) * e]); }) : outline(o), n = ls.length; ls.forEach((l, q) => chalk(g, l, { color: st.color, w: o.type === "prop" ? 5 * lw : w, p: n > 1 ? clamp(pr * (1 + n * 0.25) - q * 0.25) : pr, dash: "dashed" in o && o.dashed, close: o.type !== "arc" && !(o.type === "polygon" && !o.closed), fill: st.fill || undefined, fillAlpha: st.fillA * 0.5, hatch: "hatch" in o && o.hatch, glow })); if (ls[0]) construction(g, o, ls[0], st.color, pr, lw); if (o.type === "arc") lab(o.label, ...labelAt(o)); }
+        default: { const ls = loose ? outline(o).map((l) => { const b = bounds([l]), x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2, e = 1 + st.pulse * 0.07; return l.map((q): P => [x + (q[0] - x) * e, y + (q[1] - y) * e]); }) : outline(o), n = ls.length; ls.forEach((l, q) => chalk(g, l, { color: st.color, w: o.type === "prop" ? 5 * lw : w, p: n > 1 ? clamp(pr * (1 + n * 0.25) - q * 0.25) : pr, dash: "dashed" in o && o.dashed, close: o.type !== "arc" && !(o.type === "polygon" && !o.closed), fill: st.fill || undefined, fillAlpha: st.fillA * st.body, hatch: "hatch" in o && o.hatch, glow })); if (ls[0]) construction(g, o, ls[0], st.color, pr, lw); if (o.type === "arc") lab(o.label, ...labelAt(o)); }
       }
     } finally { hand.mute = false; } });
   });
@@ -270,7 +272,7 @@ export const directBoard = (c: DirectCtx<any>): Directed[] => {
     seen = i; const o = p.objects[i], big = extent(o) > 5.2 * U;
     // writing elsewhere on the board must not be pushed out of the picture: then it is a light, not a zoom
     const wrote = p.objects.some((x: any, j: number) => j !== i && starts[j]! < t + 1.5 && (isText(x) || x.label)); const many = starts.filter((s) => s < t).length > 2;
-    if (free && !wrote && (end || turn++ % 3 !== 1 || !many)) { extra.push({ at, do: "camera", auto: i, x: 0, y: 0, zoom: big ? 1.17 : end ? 1.35 : 1.32 + r() * 0.16, dur: 0.4, ease: "smooth" }); near = true; } else if (many) extra.push({ at, do: "spotlight", target: `#${i}`, dur: 1.5 });
+    if (free && !wrote && (end || turn++ % 3 !== 1 || !many)) { extra.push({ at, do: "camera", auto: i, x: 0, y: 0, zoom: big ? 1.17 : end ? 1.35 : 1.32 + r() * 0.16, dur: 0.4, ease: "smooth" }); near = true; } else if (many) extra.push({ at, do: "spotlight", target: [`#${i}`, ...within(p.objects, i)], dur: 1.5 });
     extra.push({ at, do: "pulse", target: `#${i}`, dur: 0.7 });
   });
   return [{ t: 0, params: { ...p, steps: [...p.steps, ...extra] } }];
@@ -283,6 +285,31 @@ export const checkIds = (v: BoardParams, c: z.RefinementCtx) => {
 export type { G, Obj, optNum };
 
 /** Layout trouble a script writer can fix: writing there is no room for, and writing that only ever shows while the camera is elsewhere. */
+/** Colour words and the board colours they may stand for. */
+const SPOKEN: Record<string, readonly string[]> = { dark: ["dark", "chocolate"], black: ["dark"], yellow: ["yellow"], gold: ["yellow"], golden: ["yellow"], red: ["coral"], orange: ["coral", "yellow"], blue: ["blue"], green: ["green"], pink: ["pink"], brown: ["chocolate", "wood"], white: ["chalk", "bread"], grey: ["dim"], gray: ["dim"] };
+const NOUN = /^(squares?|tiles?|circles?|dots?|discs?|balls?|beads?|lines?|curves?|arcs?|triangles?|rectangles?|hexagons?|shapes?|pieces?|blocks?|bars?|cells?|corners?|ones?)$/, IS = /^(is|are|was|were|both)$/;
+/** The names of the colours an object shows at a moment; no name for its fill when it has none. */
+const shownAt = (c: Ctx, i: number, t: number) => {
+  const p = c.params, o = p.objects[i]!; let fill: string = "fill" in o ? o.fill : "none", line: string = o.color;
+  for (const { s, a } of p.steps.map((a: any) => ({ a, s: c.cue(a.at) })).sort((x, y) => x.s - y.s)) { if (t < s + a.dur * 0.5) continue; const into = a.do === "morph" && o.id === a.target ? (p.objects.find((q) => q.id === a.into) as any) : null; if (into) { line = into.color; if (into.fill && into.fill !== "none") fill = into.fill; } else if (targets(a, o)) { if (a.do === "fill") fill = a.color; else if (a.do === "recolor") line = a.color; } }
+  return { fill, line };
+};
+/** Colour words that the picture contradicts, reported only where the words clearly describe what is drawn. */
+const miscoloured = (c: Ctx): string[] => {
+  const p = c.params, out = new Map<string, string>(), plain = c.words.map((w) => w.text.toLowerCase().replace(/[^a-z']/g, "")), cue = (a: any) => c.cue(a);
+  c.words.forEach((w, k) => {
+    const said = plain[k]!, may = SPOKEN[said], before = plain[k - 1] ?? "", after = plain[k + 1] ?? ""; if (!may || w.start < 0 || w.start > c.dur || out.has(said)) return;
+    if (!NOUN.test(after) && !IS.test(before) && !SPOKEN[before] && !SPOKEN[after]) return; if (SPOKEN[after] && !/[,.;:]$/.test(w.text)) return; // "dark blue"
+    if (plain.slice(Math.max(0, k - 3), k).some((q) => /^(not|never|no|without|if|imagine)$|n't$/.test(q))) return;
+    const looks = [0, 0.5, 1.2].map((d) => Math.min(c.dur, w.start + d)), there = p.objects.map((o, i) => ({ o, i })).filter(({ i, o }) => !isText(o) && o.type !== "prop" && looks.some((t) => { const st = stateOf(c, i, t); return !(o.how === "hidden" && o.draw === undefined) && t >= startOf(p, i, c.dur, cue) && st.alpha > 0.2 && st.erase < 0.8; })), deep = said === "dark" || said === "black";
+    const fits = (i: number) => looks.some((t) => { const q = shownAt(c, i, t); return may.includes(q.fill) || (!deep && may.includes(q.line)); }), solid = (i: number) => shownAt(c, i, looks[2]!).fill !== "none", tell = (i: number) => !fits(i) && (!deep || solid(i));
+    const named = there.filter(({ o, i }) => o.id?.toLowerCase().split(/[^a-z]+/).includes(said) && tell(i)), shown = IS.test(before) ? there.filter(({ o, i }) => tell(i) && p.steps.some((s: any) => ["pulse", "spotlight"].includes(s.do) && targets(s, o) && Math.min(Math.abs(cue(s.at) - w.start), Math.abs(cue(s.at) - c.words[k - 1]!.start)) < 0.04)) : [];
+    const any = there.some(({ i }) => fits(i)) || p.objects.some((o) => isText(o) && may.includes(o.color)), wrong = named[0] ?? (shown.length && !there.some(({ o, i }) => fits(i) && p.steps.some((s: any) => s.do !== "camera" && targets(s, o) && Math.abs(cue(s.at) - w.start) < 0.4)) ? shown[0] : undefined) ?? (any ? undefined : there.find(({ i }) => tell(i) && solid(i)));
+    if (!wrong) return; const q = shownAt(c, wrong.i, looks[2]!);
+    out.set(said, `the narration says "${[before, said, after].filter(Boolean).join(" ")}" but ${wrong.o.type} "${wrong.o.id ?? wrong.o.type}" is ${q.fill !== "none" ? `filled ${q.fill}${q.fill === "dim" ? " (a pale grey)" : ""}` : `drawn in ${q.line}`}; give it ${deep ? `fill ${may.map((m) => `"${m}"`).join(" or ")}` : may.map((m) => `"${m}"`).join(" or ")}, or change the word`);
+  });
+  return [...out.values()];
+};
 export const checkBoard = (c: Ctx): string[] => {
   const p = c.params, out: string[] = [], n = 8, hid = new Map<number, number>(), life = new Map<number, number>(), clash = new Map<string, number>(), name = (o: any) => `${o.type} "${o.id ?? o.text ?? o.tex ?? o.label ?? o.type}"`, left = spread(c);
   p.objects.forEach((o, i) => { if (left[i]!.out) out.push(`there is no room for ${name(o)} beside the other writing; shorten it, move it, or fade the other writing out first`); });
@@ -293,5 +320,5 @@ export const checkBoard = (c: Ctx): string[] => {
   }
   for (const [i, k] of hid) if (k >= 2 && k >= life.get(i)! * 0.8 && !(c.cue("@0") < -0.01 && startOf(p, i, c.dur, (a) => c.cue(a)) <= 0.05 /* it was seen in the shot before */)) out.push(`${name(p.objects[i])} is out of the picture for the whole shot; aim the camera or focus nearer to it, use a smaller zoom, or leave it out`);
   for (const [key, k] of clash) if (k >= 2) { const [a, b] = key.split(",").map((q) => p.objects[+q]!) as [Obj, Obj]; out.push(`${name(a)} and ${name(b)} are written on top of each other; move one at least ${(((("size" in a ? a.size : 1) + ("size" in b ? b.size : 1)) as number) * 0.6).toFixed(1)} units up or down, or fade the first out before the second appears`); }
-  return out;
+  return [...out, ...miscoloured(c)];
 };
