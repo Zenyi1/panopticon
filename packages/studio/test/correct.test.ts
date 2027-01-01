@@ -116,7 +116,7 @@ test("layout remarks redraw only that shot; leftovers are logged and accepted", 
   assert.deepEqual(fixed.r.script!.beats[3], base().beats[3]); assert.equal(fixed.r.script!.beats[2]!.narration, base().beats[2]!.narration);
   const left = await go((w) => { w.deps.validateScript = () => [msg]; });
   assert.equal(left.r.status, "ready", left.r.error ?? ""); assert.equal(count(left.w, "shots"), 2); assert.equal(count(left.w, "repair"), 0);
-  assert.ok(left.s.list("events").some((e) => e.level === "warn" && /small staging flaw/.test(e.message)));
+  assert.ok(left.s.list("events").some((e) => e.level === "warn" && /small staging or pace flaw/.test(e.message)));
 });
 test("invalid parameters still block, however small they look", async () => {
   const { r, w } = await go((w) => { w.deps.validateScript = () => ['beat 3 (b3) stage: params.place: "moon" is not one of sea, field']; });
@@ -131,7 +131,7 @@ test("a crash between rounds repeats neither judgement nor round", async () => {
   assert.equal((await produceVideo(s, c, v.id, w.deps)).status, "voicing");
   w.answers.correct = () => ({ fixes: [{ where: "b5", text: "James died." }] }); w.clock.t += 3600_000; w.calls.length = 0;
   assert.equal((await produceVideo(s, c, v.id, w.deps)).status, "ready");
-  assert.deepEqual(w.calls, ["correct", "rules", "facts", "narrate", "render"]);
+  assert.deepEqual(w.calls, ["correct", "watch", "explain", "rules", "facts", "narrate", "render"]);
 });
 test("a failed video can be tried again from its text", async () => {
   const { r, s, c, w } = await go((w) => { w.media = { lufs: -40 }; });

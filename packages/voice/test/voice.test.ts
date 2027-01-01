@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { DELIVERIES } from "@pan/core";
 import { listVoices, measureLoudness, narrate, run, toSpeech, voiceProblem } from "../src/index.ts";
 
 const say = (s: string) => toSpeech(s).map((w) => w.say).join(" ");
@@ -41,4 +42,34 @@ test("real narration: one wav, exact order, holds respected", { skip: voiceProbl
   assert.ok(n.beats[0]!.end - n.beats[0]!.words.at(-1)!.end > 1.5);
   const { lufs, peakDb } = await measureLoudness(n.wavPath);
   assert.ok(Math.abs(lufs + 14) < 1 && peakDb < -0.5, `${lufs} ${peakDb}`);
+});
+const python = process.env.PAN_PYTHON ?? join(import.meta.dirname, "../../../.venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+test("tones: every contract delivery exists, borrows the melody only, and keeps the pitch curve sane", { skip: voiceProblem() ?? false }, async () => {
+  const code = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import numpy as np
+from delivery import BORROW, DELIVERIES, finish, level_of, reshape_pitch, setting, style_of
+v = {k: np.random.default_rng(i).normal(size=(510, 1, 256)).astype("f4") for i, k in enumerate(["bm_george", "bm_lewis", "af_nicole"])}
+a, b = v["bm_george"].reshape(-1, 256), style_of(v, "bm_george", "ominous")
+f = np.array([0, 90, 120, 180, 0, 120, 120.])
+up = f + reshape_pitch(f, 120, 240, 1, 0, None); wide = f + reshape_pitch(f, 120, 120, 1.5, 0, None); lift = f + reshape_pitch(f, 120, 120, 1, 12, (5, 7))
+t = np.sin(np.arange(24000) / 20).astype("f4") * 0.1
+print(json.dumps({"names": list(DELIVERIES), "sound": bool((a[:, :128] == b[:, :128]).all()), "manner": bool((a[:, 128:] != b[:, 128:]).any()),
+  "plain": bool((style_of(v, "bm_george", "neutral") == a).all()), "up": up.tolist(), "wide": wide.tolist(), "lift": lift.tolist(), "len": len(finish(t, setting("hushed"), 0.1)), "db": 20 * float(np.log10(level_of(finish(t, setting("hushed"), 0.1)) / 0.1)),
+  "sound_share": max([w for fam in BORROW.values() for l in fam.values() for n, w in l if n[0] == "+"])}))`;
+  const r = JSON.parse((await run(python, ["-c", code, join(import.meta.dirname, "../src")], { timeoutMs: 30_000, name: "Tones" })).stdout);
+  assert.deepEqual([...r.names].sort(), [...DELIVERIES].sort());
+  assert.ok(r.sound && r.manner && r.plain && r.sound_share <= 0.3);
+  assert.deepEqual(r.up, [0, 180, 240, 360, 0, 240, 240]); // unvoiced stays unvoiced
+  assert.ok(r.wide[1] < 90 && r.wide[3] > 180 && r.wide[0] === 0); assert.ok(Math.abs(r.lift[6] - 240) < 1);
+  assert.equal(r.len, 24000); assert.ok(Math.abs(r.db + 4) < 0.1);
+});
+test("real narration in several tones keeps exact, ordered word times and really differs", { skip: voiceProblem() ?? false }, async () => {
+  const beat = (id: string, narration: string, delivery: (typeof DELIVERIES)[number]) => ({ id, narration, holdSeconds: 0, delivery, scene: { template: "x", params: {} } });
+  const text = "Nobody walks past the office after nine.";
+  const n = await narrate({ beats: [beat("a", text, "ominous"), beat("b", text, "urgent")], voice: { id: "am_michael", speed: 1.1 }, language: "en-us", outDir: mkdtempSync(join(tmpdir(), "pan-voice-")) });
+  const all = n.beats.flatMap((b) => b.words); assert.equal(all.length, 14);
+  all.forEach((w, i) => { assert.ok(w.end > w.start, w.text); if (i) assert.ok(w.start >= all[i - 1]!.end - 1e-6, w.text); });
+  const spoken = n.beats.map((b) => b.words.at(-1)!.end - b.words[0]!.start); assert.ok(spoken[0]! > spoken[1]! * 1.15, spoken.join());
 });

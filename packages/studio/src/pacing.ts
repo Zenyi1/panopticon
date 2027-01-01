@@ -13,6 +13,8 @@ const DEFAULT_AVG_SHOT = 3;
 const AVG_SHOT: Record<string, number> = { "chalk-vector": Infinity };
 export const maxAvgShot = (styleId: string) => AVG_SHOT[styleId] ?? DEFAULT_AVG_SHOT;
 export const MAX_HOLD = 1.5, MAX_BEAT_WORDS = 30;
+/** The point of the first sentence has to be made before the viewer decides. */
+export const MAX_OPENING_WORDS = 12;
 /** Timings are estimates until the voice has spoken, so a plan has to stay a little inside the limits. */
 const STRICT = { planned: 0.96, measured: 1 };
 
@@ -43,6 +45,9 @@ function only(s: Script, n: Narration, i: number): [Script, Narration] {
   const b = n.beats[i]!, t = b.start;
   return [{ ...s, beats: [s.beats[i]!] }, { ...n, durationSec: b.end - t, beats: [{ ...b, start: 0, end: b.end - t, words: b.words.map((w) => ({ ...w, start: w.start - t, end: w.end - t })) }] }];
 }
+
+/** Recognises the remarks made below. */
+export const isPace = (p: string) => /nothing new appears for|picture stays the same for|^shots last|^the picture changes visibly/.test(p);
 
 /** What is too slow about the pictures, naming the beats to work on. */
 export async function activityProblems(c: ChannelConfig, s: Script, n: Narration, d: StudioDeps, when: keyof typeof STRICT): Promise<string[]> {

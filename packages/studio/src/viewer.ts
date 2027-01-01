@@ -3,14 +3,17 @@ import type { ChannelConfig, Script, Traits } from "@pan/core";
 import { z } from "zod";
 import type { Check } from "./checks.ts";
 import type { StudioDeps } from "./deps.ts";
-import { viewerPrompt } from "./prompts.ts";
+import { explainPrompt, needsFacts, viewerPrompt } from "./prompts.ts";
 import { hashOf } from "./text.ts";
 
+const Spot = z.object({ beat: z.string(), why: z.string() });
 const View = z.object({
   ending: z.string().min(1), heard: z.boolean(), sure: z.boolean(), shown: z.boolean(), biggest: z.boolean(), complete: z.boolean(),
-  problem: z.string().default(""), swipe: z.object({ beat: z.string(), why: z.string() }).nullable().default(null),
+  problem: z.string().default(""), swipe: Spot.nullable().default(null), explain: z.string().default(""), lost: z.array(Spot).default([]),
 });
-export interface Viewing { key: string; check: Check; /** for the writer, when the ending fails */ notes: string[] }
+export interface Viewing { key: string; checks: Check[]; /** for the writer, when something fails */ notes: string[] }
+/** One step that needs a second hearing is a flaw; two mean the explanation does not work. */
+const MAX_LOST = 1;
 
 /** Only a format that says so may leave its story open. */
 export const isSeries = (c: ChannelConfig, t: Traits) => {
@@ -18,21 +21,33 @@ export const isSeries = (c: ChannelConfig, t: Traits) => {
   return /\b(series|serial|multi-?part|to be continued|cliffhanger)\b/i.test(f) && !/\b(not|never|no)\b[^.]{0,20}\b(series|serial|multi-?part|cliffhanger)/i.test(f);
 };
 
-/** Small corrections early in the script cannot break its ending, so only the last part decides whether to ask again. */
-export const viewingKey = (c: ChannelConfig, t: Traits, s: Script) => hashOf([isSeries(c, t), s.beats.slice(Math.floor(s.beats.length * 0.6)).map((b) => [b.narration, b.scene])]);
+/**
+ * Small corrections early in a story cannot break its ending, so there only the last part decides whether to ask again.
+ * In an explanation every spoken step counts.
+ */
+export const viewingKey = (c: ChannelConfig, t: Traits, s: Script) => hashOf([isSeries(c, t), s.beats.slice(Math.floor(s.beats.length * 0.6)).map((b) => [b.narration, b.scene]), needsFacts(c) && s.beats.map((b) => b.narration)]);
 
 export async function watch(c: ChannelConfig, t: Traits, s: Script, d: StudioDeps): Promise<Viewing> {
-  const v = await d.ask({ ...viewerPrompt(s), schema: View, timeoutMs: 900_000 }), series = isSeries(c, t);
+  const explains = needsFacts(c), series = isSeries(c, t);
+  const v = await d.ask({ ...viewerPrompt(s, explains), schema: View, timeoutMs: 900_000 });
   const faults = [
     ...(v.heard ? [] : ["the narration alone does not tell a listener what happened"]),
     ...(v.sure ? [] : ["it leaves open what became of the person or thing the story is about"]),
     ...(v.shown ? [] : ["the climax is not shown as something happening in the picture"]),
-    ...(v.biggest ? [] : ["the end is not the biggest moment"]),
+    // true stories and explanations may close on a dry line after their peak; a made-up story has to end on it
+    ...(v.biggest || explains ? [] : ["the end is not the biggest moment"]),
     ...(v.complete || series ? [] : ["it feels unfinished, like part one of something"]),
   ];
   const swipe = v.swipe ? `Would swipe away at ${v.swipe.beat}: ${v.swipe.why}` : "Would watch to the end.";
-  return {
-    key: viewingKey(c, t, s), check: { name: "Ending", passed: !faults.length, detail: `A first-time viewer says: "${v.ending}" ${faults.length ? `Problem: ${faults.join("; ")}. ${v.problem} ` : ""}${swipe}`.replace(/\s+/g, " ") },
-    notes: faults.length ? [`The ending fails. Someone who saw it once, asked what happened at the end, said: "${v.ending}" Faults: ${faults.join("; ")}. ${v.problem} Rebuild the climax and whatever has to lead up to it: one big visible action, said plainly in the narration as it happens, then a last line that closes the story.`, ...(v.swipe ? [`${v.swipe.beat}: that viewer would have swiped away here: ${v.swipe.why}`] : [])] : [],
-  };
+  const checks: Check[] = [{ name: "Ending", passed: !faults.length, detail: `A first-time viewer says: "${v.ending}" ${faults.length ? `Problem: ${faults.join("; ")}. ${v.problem} ` : ""}${swipe}`.replace(/\s+/g, " ") }];
+  const notes = faults.length ? [`The ending fails. Someone who saw it once, asked what happened at the end, said: "${v.ending}" Faults: ${faults.join("; ")}. ${v.problem} Rebuild the climax and whatever has to lead up to it: one big visible action, said plainly in the narration as it happens, then a last line that closes the story.`] : [];
+  if (explains) {
+    const Right = z.object({ correct: z.boolean(), why: z.string() });
+    const right = v.explain.trim() ? await d.ask({ ...explainPrompt(c, s, v.explain), schema: Right, timeoutMs: 900_000 }) : { correct: false, why: "The viewer could not say it at all." };
+    const lost = v.lost.map((l) => `${l.beat}: ${l.why}`), clear = right.correct && lost.length <= MAX_LOST;
+    checks.push({ name: "Understood", passed: clear, detail: `Explained back as: "${v.explain}" ${right.correct ? "Correct." : `Not right: ${right.why}`} ${lost.length ? `Lost at ${lost.join("; ")}` : "Lost nowhere."}`.replace(/\s+/g, " ") });
+    if (!clear) notes.push(`It is too hard to follow. Someone who heard it once explained it as: "${v.explain}" ${right.correct ? "" : `That is not right: ${right.why} `}Make it simpler, not longer: cut side steps, use fewer and plainer words, one idea per sentence, and say the answer with its reason once in one plain sentence.`, ...lost.map((l) => `${l} (the viewer lost the thread here)`));
+  }
+  if (notes.length && v.swipe) notes.push(`${v.swipe.beat}: that viewer would have swiped away here: ${v.swipe.why}`);
+  return { key: viewingKey(c, t, s), checks, notes };
 }

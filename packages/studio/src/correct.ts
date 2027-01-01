@@ -51,10 +51,10 @@ export async function settle(store: Store, c: ChannelConfig, video: Video, scrip
     const similar = similarityChecks(store, c, video.id, s), key = judgedPart(c, s);
     if (similar.some((x) => !x.passed)) return { script: s, checks: similar, outcome: "structural" };
     if (state.get().watched?.key !== viewingKey(c, video.traits, s)) state.save({ watched: await watch(c, video.traits, s, d) });
-    const ending = state.get().watched!.check;
-    if (!ending.passed) return { script: s, checks: [...similar, ending], outcome: "ending" };
+    const viewed = state.get().watched!.checks;
+    if (viewed.some((x) => !x.passed)) return { script: s, checks: [...similar, ...viewed], outcome: "ending" };
     if (state.get().judged?.key !== key) state.save({ judged: { key, ...await judge(c, s, d) } });
-    const { checks, flags } = state.get().judged!, all = [...similar, ending, ...checks];
+    const { checks, flags } = state.get().judged!, all = [...similar, ...viewed, ...checks];
     if (!flags.length) return { script: s, checks: all, outcome: "ok" };
     const mild = flags.every((f) => f.grade === "overstated"), rounds = state.get().rounds ?? 0;
 

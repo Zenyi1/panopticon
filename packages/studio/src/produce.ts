@@ -4,6 +4,7 @@ import { videoDir, type ChannelConfig, type Narration, type Script, type Store, 
 import { mediaChecks, verdict, durationCheck, type Check } from "./checks.ts";
 import { MAX_ROUNDS, settle, type Correcting } from "./correct.ts";
 import { withDefaults, type StudioDeps } from "./deps.ts";
+import type { Hook } from "./hooks.ts";
 import { takeLease } from "./lease.ts";
 import { activityProblems, paceCheck, WPM } from "./pacing.ts";
 import { hashOf, lengthRange, narrationOf, readingSpeed, recordPace, spokenWords } from "./text.ts";
@@ -20,7 +21,7 @@ const MINUTE = 60_000;
 const isOutage = (m: string) => /claude (exited|error|timed out)|ENOENT|not set up on this computer|could not start|ENOSPC|EAI_AGAIN/i.test(m);
 
 /** Progress that must survive a crash, next to the video's files. */
-interface Work extends Correcting { draft?: Draft; /** notes for the one automatic rewrite */ redo?: string[]; redone?: boolean; /** the redo is about the ending, so the whole story may change */ rebuild?: boolean; endings?: number; /** reading speed this video started with */ base?: number; speed?: number; fits?: number; voiced?: { key: string; narration: Narration }; rendered?: { key: string; filePath: string; thumbnailPath: string; durationSec: number } }
+interface Work extends Correcting { draft?: Draft; /** notes for the one automatic rewrite */ redo?: string[]; redone?: boolean; /** the redo is about the ending, so the whole story may change */ rebuild?: boolean; endings?: number; /** the opening that won, kept through rewrites */ hook?: Hook; /** reading speed this video started with */ base?: number; speed?: number; fits?: number; voiced?: { key: string; narration: Narration }; rendered?: { key: string; filePath: string; thumbnailPath: string; durationSec: number } }
 
 class Stopped extends Error {}
 
@@ -74,8 +75,8 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
       const quality = { passed: false, checks: r.checks }, used = work.endings ?? 0;
       // a rewrite already asked for but not begun, because the app closed in between, is not counted again
       const pending = work.rebuild && work.redo !== undefined;
-      if (used >= MAX_ENDINGS && !pending) { move(from, { quality }); fail(`The ending still does not work after ${MAX_ENDINGS} rewrites. ${reasons.join(" ")}`); return null; }
-      say(`"${script.title}" needs a stronger ending: ${reasons.join(" ")}`.slice(0, 600), "warn");
+      if (used >= MAX_ENDINGS && !pending) { move(from, { quality }); fail(`Viewers still do not get it after ${MAX_ENDINGS} rewrites. ${reasons.join(" ")}`); return null; }
+      say(`"${script.title}" needs a rewrite: ${reasons.join(" ")}`.slice(0, 600), "warn");
       save({ endings: pending ? used : used + 1, redo: work.watched!.notes, rebuild: true, draft: undefined, fits: 0, speed: undefined });
       move(from, { quality, status: "scripting", attempts: 0 });
     }
@@ -88,12 +89,20 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
   const stages: Record<string, () => Promise<void>> = {
     async scripting() {
       const v = current();
-      let script: Script;
+      let script: Script, traits = v.traits;
       if (work.redo && v.script) {
-        script = await (work.rebuild ? rewrite : repair)(store, channel, await writeContext(store, channel, v, d), v.script, work.redo, d);
+        script = await (work.rebuild ? rewrite : repair)(store, channel, { ...await writeContext(store, channel, v, d), hook: work.hook }, v.script, work.redo, d);
         // the notes are kept until the new text is stored, so a crash here repeats the rewrite instead of skipping it
-      } else script = await writeScript(store, channel, v, d, work.draft, (draft) => save({ draft }));
-      move("scripting", { script, title: script.title, status: "voicing", attempts: 1 });
+      } else {
+        script = await writeScript(store, channel, v, d, work.draft, (draft) => save({ draft }));
+        const h = work.draft?.hook;
+        if (h) {
+          traits = { ...traits, hookType: h.winner.type };
+          save({ hook: h.winner });
+          store.log("studio", `Opening for "${script.title}": "${h.winner.line}" (${h.winner.type}) won against ${h.hooks.filter((o) => o !== h.winner).map((o) => `"${o.line}" (${o.type})`).join(", ")}. ${h.why}`.slice(0, 900), { channelId: channel.id, data: { videoId, hooks: h.hooks, winner: h.winner } });
+        }
+      }
+      move("scripting", { script, traits, title: script.title, status: "voicing", attempts: 1 });
       save({ redo: undefined, rebuild: undefined, base: undefined, draft: undefined, rounds: 0, final: undefined });
       say(`Wrote "${script.title}"`);
     },
@@ -107,7 +116,7 @@ export async function produceVideo(store: Store, channel: ChannelConfig, videoId
         const ok = await settled("voicing", script);
         if (!ok) return;
         script = ok.script;
-        const base = work.base!, speed = work.speed ?? base, key = hashOf([script.beats.map((b) => [b.id, b.narration, b.holdSeconds]), channel.voice.id, speed, channel.language]);
+        const base = work.base!, speed = work.speed ?? base, key = hashOf([script.beats.map((b) => [b.id, b.narration, b.holdSeconds, b.delivery]), channel.voice.id, speed, channel.language]);
         if (work.voiced?.key !== key || !existsSync(work.voiced.narration.wavPath)) {
           const narration = await d.narrate({ beats: script.beats, voice: { id: channel.voice.id, speed }, language: channel.language, outDir: dir });
           save({ voiced: { key, narration } });

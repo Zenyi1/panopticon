@@ -13,8 +13,11 @@ import onnxruntime as rt
 import soundfile as sf
 from kokoro_onnx.tokenizer import Tokenizer
 
+from delivery import finish, level_of, reshape_pitch, setting, style_of
+
 RATE = 24000
 DURATIONS = b"/encoder/Clip_output_0"
+PITCH, EFFORT = b"/encoder/F0_proj/Conv_output_0", b"/encoder/N_proj/Conv_output_0"
 CHUNK = 330  # phonemes per pass: long enough for steady prosody, well under the 510 limit
 LEAD_IN, TAIL = 0.08, 0.35
 
@@ -28,13 +31,72 @@ def field(number, body):
             return bytes([number << 3 | 2]) + size + body
 
 
-def load_model(path, threads):
+def fields(raw, at, end):
+    """Walks one protobuf message: (field number, start of the field, start of its content, end)."""
+    def number(i):
+        n = shift = 0
+        while True:
+            n |= (raw[i] & 127) << shift
+            shift += 7
+            i += 1
+            if raw[i - 1] < 128:
+                return n, i
+    while at < end:
+        start = at
+        tag, at = number(at)
+        body = at
+        if tag & 7 == 2:
+            size, body = number(at)
+            at = body + size
+        else:
+            at = {0: lambda: number(at)[1], 1: lambda: at + 8, 5: lambda: at + 4}[tag & 7]()
+        yield tag >> 3, start, body, at
+
+
+def without_sound(raw):
+    """Only the operations that lead to word lengths, pitch and effort. Nearly all the time goes into the rest."""
+    out = []
+    for n, start, body, end in fields(raw, 0, len(raw)):
+        if n != 7:
+            out.append(raw[start:end])
+            continue
+        parts = list(fields(raw, body, end))
+        nodes = []
+        for m, a, b, z in parts:
+            if m == 1:
+                inside = list(fields(raw, b, z))
+                nodes.append((a, [raw[x:y] for k, _, x, y in inside if k == 1], [raw[x:y] for k, _, x, y in inside if k == 2]))
+        makes = {name: node for node in nodes for name in node[2]}
+        todo, used = [DURATIONS, *(x[:-2] + b"_r" for x in (PITCH, EFFORT))], set()
+        while todo:
+            node = makes.get(todo.pop())
+            if node and node[0] not in used:
+                used.add(node[0])
+                todo += node[1]
+        out.append(field(7, b"".join(raw[a:z] for m, a, _, z in parts if m != 12 and (m != 1 or a in used))))
+    return b"".join(out)
+
+
+def load_model(path, threads, plan=False):
+    """The voice model, or only its planning half: how long each sound lasts and at what pitch, in a tenth of the time."""
     with open(path, "rb") as f:
         raw = f.read()
-    # Protobuf merges repeated messages, so appending a graph with one more output extends the model in place.
-    raw += field(7, field(12, field(1, DURATIONS) + field(2, field(1, b"\x08\x01"))))
+    # Protobuf merges repeated messages, so appending a graph extends the model in place: word lengths and the pitch
+    # curve become outputs, and whatever is given as pitch_add / effort_add is added before the sound is made.
+    any_float = field(2, field(1, b"\x08\x01"))
+    graph = field(12, field(1, DURATIONS) + any_float)
+    for name, extra in ((PITCH, b"pitch_add"), (EFFORT, b"effort_add")):
+        made, kept = b"\x12" + bytes([len(name)]) + name, name[:-2] + b"_r"
+        if raw.count(made) != 1:
+            raise SystemExit("this is not the voice model this program was written for")
+        raw = raw.replace(made, made[:-2] + b"_r")
+        graph += field(1, field(1, kept) + field(1, extra) + field(2, name) + field(4, b"Add"))
+        graph += field(11, field(1, extra) + any_float) + field(12, field(1, kept) + any_float)
+    if plan:
+        raw = without_sound(raw)
+    raw += field(7, graph)
     o = rt.SessionOptions()
-    o.intra_op_num_threads = threads
+    o.intra_op_num_threads, o.log_severity_level = threads, 3  # the planner leaves weights unused, which is worth no warning
     return rt.InferenceSession(raw, o, providers=["CPUExecutionProvider"])
 
 
@@ -167,13 +229,75 @@ def tighten(audio, spans, says):
     return np.concatenate([*parts, audio[at:]]), moved
 
 
+class Narrator:
+    """One voice in all its deliveries."""
+    SAMPLE = "ðə mˈɔɹnɪŋ tɹˈAn wəz lˈAt əɡˈɛn, sO ʃi wˈɔkt əlˈɔŋ ðə ɹˈɪvəɹ."
+    NONE = np.zeros((1, 1, 1), dtype=np.float32)
+
+    def __init__(self, path, threads, vocab, voices, voice, speed):
+        self.speaker, self.make_planner, self.planner = load_model(path, threads), lambda: load_model(path, threads, plan=True), None
+        self.voices, self.voice, self.speed, self.level = voices, voice, speed, None
+        self.sample = [vocab[c] for c in self.SAMPLE if c in vocab]
+
+    def feed(self, tokens, name, speed, pitch=NONE, effort=NONE):
+        styles = style_of(self.voices, self.voice, name)
+        return {
+            "tokens": np.array([[0, *tokens, 0]], dtype=np.int64),
+            # the rows for very short texts are weak, and a single short beat is often a pass of its own
+            "style": styles[min(max(len(tokens), 60), len(styles)) - 1].reshape(1, -1),
+            "speed": np.array([speed], dtype=np.float32), "pitch_add": pitch, "effort_add": effort,
+        }
+
+    def plan(self, tokens, name, speed):
+        self.planner = self.planner or self.make_planner()
+        frames, f0, _ = self.planner.run([DURATIONS.decode(), PITCH.decode()[:-2] + "_r", EFFORT.decode()[:-2] + "_r"], self.feed(tokens, name, speed))
+        return np.asarray(frames).ravel(), f0
+
+    def speak(self, tokens, *a):
+        audio, frames = self.speaker.run(["audio", DURATIONS.decode()], self.feed(tokens, *a))
+        audio, frames = np.asarray(audio, dtype=np.float32).ravel(), np.asarray(frames).ravel()
+        if len(frames) != len(tokens) + 2 or abs(frames.sum() * 600 - len(audio)) > 1200 or not np.isfinite(audio).all():
+            raise RuntimeError("the voice model returned timings that do not match its audio")
+        return audio, frames
+
+    def say(self, tokens, name, spoken, last):
+        """`spoken` marks the tokens that show the pace, `last` is the token range of the final word."""
+        if name == "neutral":
+            return self.speak(tokens, name, self.speed)
+        d, middle = setting(name), lambda f0: float(np.median(f0[f0 > 40])) if (f0 > 40).any() else 120.0
+        mine = np.concatenate([[False], spoken, [False]])
+        # How the narrator would normally say this very text decides what slower, lower and louder mean.
+        normal, usual = self.plan(tokens, "neutral", self.speed)
+        want, speed = normal[mine].sum() / d["pace"], self.speed * d["pace"]
+        frames, f0 = self.plan(tokens, name, speed)
+        for _ in range(4):
+            off = frames[mine].sum() / want
+            if abs(off - 1) < 0.02:
+                break
+            speed = min(2.0, max(0.5, speed * off))
+            frames, f0 = self.plan(tokens, name, speed)  # the pitch curve below must belong to exactly this reading
+        edge = np.concatenate([[0], np.cumsum(frames)]).astype(int) * 2
+        add = reshape_pitch(f0.ravel(), middle(f0), middle(usual) * 2 ** (d["semis"] / 12), d["melody"], d["lift"], (edge[last[0] + 1], edge[last[1] + 1]))
+        if self.level is None:
+            self.level = level_of(self.speak(self.sample, "neutral", self.speed)[0])
+        audio, frames = self.speak(tokens, name, speed, add.reshape(f0.shape), np.full((1, 1, 1), d["effort"], dtype=np.float32))
+        return finish(audio, d, self.level), frames
+
+
+def paced(chars):
+    """Tokens of words with no pause after them: the model hides its rests inside the word before a comma or full stop."""
+    rests = {chars[t - 1][1:] for t, (c, _, _) in enumerate(chars) if t and c in ".!?…,;:—"} | {next((x[1:] for x in reversed(chars) if x[1] is not None), None)}
+    free = [w is not None and (w, k) not in rests for _, w, k in chars]
+    return free if sum(free) >= 8 else [w is not None for _, w, _ in chars]
+
+
 def main():
     job = json.load(sys.stdin)
     voices = np.load(job["voices"])
     if job["voice"] not in voices:
         raise SystemExit(f"unknown voice {job['voice']}")
-    style, lang, speed = voices[job["voice"]], job["lang"], job["speed"]
-    session, tok = load_model(job["model"], job["threads"]), Tokenizer()
+    lang, tok = job["lang"], Tokenizer()
+    narrator = Narrator(job["model"], job["threads"], tok.vocab, voices, job["voice"], job["speed"])
 
     beats = []
     for b in job["beats"]:
@@ -181,9 +305,9 @@ def main():
         said = b["words"][-1]["say"] if b["words"] else ""
         if chars and chars[-1][0] not in ".!?…,;:—”":
             chars.append((",", None))  # an unfinished sentence runs on into the next shot
-        beats.append({"id": b["id"], "hold": b["hold"], "words": b["words"], "chars": chars, "gap": gap_after(said)})
+        beats.append({"id": b["id"], "hold": b["hold"], "words": b["words"], "chars": chars, "gap": gap_after(said) * setting(b["delivery"])["rest"], "delivery": b["delivery"]})
 
-    # Group whole beats into passes; split a very long beat at its punctuation, then at spaces.
+    # Group whole beats of one delivery into passes; split a very long beat at its punctuation, then at spaces.
     units = []
     for i, b in enumerate(beats):
         rest = b["chars"]
@@ -202,7 +326,7 @@ def main():
             units.append((i, rest))
     passes = []
     for u in units:
-        if passes and sum(len(x[1]) + 1 for x in passes[-1]) + len(u[1]) <= CHUNK:
+        if passes and beats[passes[-1][-1][0]]["delivery"] == beats[u[0]]["delivery"] and sum(len(x[1]) + 1 for x in passes[-1]) + len(u[1]) <= CHUNK:
             passes[-1].append(u)
         else:
             passes.append([u])
@@ -214,14 +338,8 @@ def main():
         for k, (i, cs) in enumerate(p):
             chars += ([(" ", None, k)] if k else []) + [(c, w, k) for c, w in cs]
         tokens = [tok.vocab[c] for c, _, _ in chars]
-        audio, frames = session.run(None, {
-            "tokens": np.array([[0, *tokens, 0]], dtype=np.int64),
-            "style": np.asarray(style[min(len(tokens), len(style)) - 1], dtype=np.float32).reshape(1, -1),
-            "speed": np.array([speed], dtype=np.float32),
-        })
-        audio, frames = np.asarray(audio, dtype=np.float32).ravel(), np.asarray(frames).ravel()
-        if len(frames) != len(tokens) + 2 or abs(frames.sum() * 600 - len(audio)) > 1200 or not np.isfinite(audio).all():
-            raise RuntimeError("the voice model returned timings that do not match its audio")
+        final = [t for t, (_, w, k) in enumerate(chars) if w is not None and (k, w) == next((x[2], x[1]) for x in reversed(chars) if x[1] is not None)]
+        audio, frames = narrator.say(tokens, beats[p[0][0]]["delivery"], paced(chars), (final[0], final[-1] + 1))
         edge = np.concatenate([[0], np.cumsum(frames)]) * (len(audio) / frames.sum())
         spans = {}
         for t, (c, w, k) in enumerate(chars):
@@ -266,7 +384,9 @@ def main():
                 silence(max(0, 0.2 - trailing - clips[i][n + 1][1]))
         starts.append(shot)
         lead = clips[i + 1][0][1] if i + 1 < len(beats) and clips[i + 1] else 0
-        silence((max(0, b["gap"] - trailing - lead) if clips[i] else 0) + b["hold"])
+        after = beats[i + 1]["delivery"] if i + 1 < len(beats) else b["delivery"]
+        pause = setting(after)["before"] if after != b["delivery"] and b["gap"] > 0.1 else 0  # never inside a sentence
+        silence((max(0, b["gap"] + pause - trailing - lead) if clips[i] else 0) + b["hold"])
         prev = shot
         timed = []
         for w, t in zip(b["words"], words):

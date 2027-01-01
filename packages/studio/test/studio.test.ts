@@ -14,7 +14,7 @@ const go = async (o: Record<string, unknown> = {}, tweak?: (w: World) => void) =
 test("a good video passes every stage and records its checks", async () => {
   const { r, w, s, v } = await go();
   assert.equal(r.status, "ready", r.error ?? "");
-  assert.deepEqual(w.calls, ["write", "critique", "revise", "watch", "rules", "narrate", "render"]);
+  assert.deepEqual(w.calls, ["write", "critique", "hooks", "pick", "revise", "watch", "rules", "narrate", "render"]);
   assert.equal(r.quality?.passed, true);
   for (const name of ["Length", "Pace", "Ending", "File", "Loudness", "No black screen", "No frozen picture", "Captions", "Channel rules", "Different words from earlier videos", "Different pictures from earlier videos"]) assert.ok(r.quality!.checks.some((c) => c.name === name), name);
   assert.ok(r.durationSec! > 60 && r.filePath && r.thumbnailPath);
@@ -71,7 +71,7 @@ test("invalid scenes are fed back and repaired, within limits", async () => {
   assert.ok(w.prompts.some((p) => p.includes("no such prop")));
   const never = await go({}, (w) => { w.deps.validateScript = () => ["always wrong"]; });
   assert.equal(never.r.status, "failed"); assert.match(never.r.error!, /always wrong/);
-  assert.ok(never.w.calls.length < 14);
+  assert.ok(never.w.calls.length < 18);
 });
 
 test("resumes at the stage where it crashed without repeating finished work", async () => {

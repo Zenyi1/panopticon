@@ -66,13 +66,13 @@ async function normalise(from: string, to: string) {
 
 /**
  * Speaks the whole script into one wav (48 kHz mono, -14 LUFS) and says when every word is heard.
- * Beats are back to back: each lasts until the next begins, so a beat's end already includes its pause and holdSeconds.
+ * A beat's `delivery` changes its tone; word times stay exact. Beats are back to back: each lasts until the next begins, so a beat's end already includes its pause and holdSeconds.
  */
 export async function narrate(o: { beats: Script["beats"]; voice: { id: string; speed: number }; language: string; outDir: string; timeoutMs?: number }): Promise<Narration> {
   if (!VOICES.includes(o.voice.id)) throw new Error(`Unknown voice "${o.voice.id}"`);
   const problem = voiceProblem();
   if (problem) throw new Error(problem);
-  const beats = o.beats.map((b) => ({ id: b.id, hold: b.holdSeconds ?? 0, words: toSpeech(b.narration, o.language) }));
+  const beats = o.beats.map((b) => ({ id: b.id, hold: b.holdSeconds ?? 0, delivery: b.delivery ?? "neutral", words: toSpeech(b.narration, o.language) }));
   const words = beats.reduce((n, b) => n + b.words.length, 0);
   if (!words) throw new Error("There is nothing to narrate");
   // a British voice reading "en-us" text should still sound British

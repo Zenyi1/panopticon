@@ -71,6 +71,10 @@ test("pictures that stay too slow fail the video before anything is rendered", a
   const { r, w } = await go((w) => byBeat(w));
   assert.equal(r.status, "failed"); assert.match(r.error!, /shots last 8\.\d s on average/); assert.equal(count(w, "render"), 0);
 });
+test("a near miss in estimated pace does not cost the script when the real voice is fine", async () => {
+  const { r, w } = await go((w) => { w.deps.measureActivity = (_s, _x, n) => ({ avgShotSec: 2, changesPerMinute: 40, quietestAt: 0, longestStaticSec: n.wavPath ? 2.9 : 3 }); });
+  assert.equal(r.status, "ready", r.error ?? ""); assert.equal(count(w, "write"), 1); assert.equal(count(w, "repair"), 2);
+});
 test("pictures are timed again with the real voice", async () => {
   const { r, w } = await go((w) => { w.deps.measureActivity = (_s, x, n) => ({ avgShotSec: 2.5, changesPerMinute: 40, quietestAt: 0, longestStaticSec: n.wavPath && x.beats.some((b) => b.id === "b2" && b.scene.template !== "cut") ? 7 : 2 }); w.answers.repair = (_n, p) => ({ beats: /beat b2: nothing new appears for 7\.0 s/.test(p) ? [{ ...script(270, 2).beats[1]!, scene: { template: "cut", params: {} } }] : [] }); });
   assert.equal(r.status, "ready", r.error ?? ""); assert.equal(count(w, "repair"), 1); assert.equal(count(w, "render"), 1);
@@ -82,7 +86,7 @@ test("story rules: a weak hook, too few rises and empty beats reach the writer e
   const p = w.prompts[w.calls.indexOf("revise")]!;
   assert.match(p, /first two seconds do not hook/); assert.match(p, /rise only 1 time \(b2\).*at least 3/); assert.match(p, /Nothing happens in b4, b7/);
   const ok = await go((w) => { w.answers.critique = () => notes(); });
-  assert.equal(count(ok.w, "revise"), 0);
+  assert.equal(count(ok.w, "revise"), 1); // only to build in the chosen opening
 });
 
 test("an ending that is unclear, unseen, small or unfinished is rewritten as a whole; the viewer's words go along", async () => {
@@ -114,17 +118,19 @@ test("only a format that says it is a series may stay open", async () => {
   assert.equal((await go(open, f("A series in three parts."))).r.status, "ready");
   assert.equal((await go(open)).r.status, "failed");
 });
-test("a correction early in the script does not ask the viewer again", async () => {
+test("a correction early in a story does not ask the viewer again", async () => {
   const wrong = { claim: "c", verdict: "wrong", quote: "zzz", where: ["b2"], why: "no", safe: [{ where: "b2", text: "x" }] };
   const { r, w } = await go((w) => { w.answers.facts = (n) => ({ claims: [n === 1 ? wrong : { claim: "c", verdict: "correct" }] }); w.answers.correct = () => ({ fixes: [{ where: "b2", text: script(270, 5).beats[1]!.narration }] }); }, { niche: "history" });
-  assert.equal(r.status, "ready", r.error ?? ""); assert.deepEqual([count(w, "facts"), count(w, "watch")], [2, 1]);
+  assert.equal(r.status, "ready", r.error ?? ""); assert.deepEqual([count(w, "facts"), count(w, "watch")], [2, 2]); // an explanation is heard again
+  const horror = await go((w) => { w.answers.rules = (n) => ({ rules: [1, 2, 3, 4].map((rule) => n === 1 && rule === 1 ? { rule, broken: true, why: "x", quote: "zzz", where: ["b2"], safe: [{ where: "b2", text: "x" }] } : { rule, broken: false }) }); w.answers.correct = () => ({ fixes: [{ where: "b2", text: script(270, 5).beats[1]!.narration }] }); });
+  assert.equal(horror.r.status, "ready", horror.r.error ?? ""); assert.deepEqual([count(horror.w, "rules"), count(horror.w, "watch")], [2, 1]);
 });
 
 test("the cold viewer sees only narration and plain shots, never title, premise or numbers", () => {
   const scene = { template: "stage", params: { setting: "office", actors: [{ id: "a1", who: "creature", x: 37, color: "#abc", actions: [{ at: "stood up", do: "lunge" }] }], camera: { zoom: 2.25 } } };
   assert.equal(plainShot(scene), 'stage (setting: office, actors: (id: a1, who: creature, actions: (when "stood up" is said, do: lunge)))');
   const s = { ...script(), title: "SECRET TITLE", description: "SECRET TEXT" }; s.beats[9] = { ...s.beats[9]!, scene };
-  const { prompt } = viewerPrompt(s);
+  const { prompt } = viewerPrompt(s, false);
   assert.ok(!/SECRET|#abc|2\.25/.test(prompt)); assert.match(prompt, /do: lunge/);
 });
 test("writer and editor are told the rules", async () => {

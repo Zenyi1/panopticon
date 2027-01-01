@@ -1,8 +1,9 @@
 import { Script, type ChannelConfig, type Idea, type Store, type Video } from "@pan/core";
 import { z } from "zod";
 import type { StudioDeps } from "./deps.ts";
-import { critiquePrompt, repairPrompt, revisePrompt, shotsPrompt, writePrompt, type WriteContext } from "./prompts.ts";
-import { activityProblems, MAX_BEAT_WORDS, MAX_HOLD, plannedNarration } from "./pacing.ts";
+import { critiquePrompt, MIN_DELIVERIES, repairPrompt, revisePrompt, shotsPrompt, writePrompt, type WriteContext } from "./prompts.ts";
+import { chooseHook, opensWith, type Chosen } from "./hooks.ts";
+import { activityProblems, isPace, MAX_BEAT_WORDS, MAX_HOLD, MAX_OPENING_WORDS, plannedNarration } from "./pacing.ts";
 import { applyPatch, lengthRange, narrationOf, pace, predictSeconds, spokenWords, type Patch } from "./text.ts";
 
 /** Something about the content itself is not good enough. Handled by a rewrite, not by trying the same thing again. */
@@ -51,6 +52,16 @@ export async function problemsWith(store: Store, c: ChannelConfig, s: Script, d:
     if (ids.has(b.id) && !out.some((p) => p.includes("used twice"))) out.push(`beat id ${b.id} is used twice`);
     ids.add(b.id);
   }
+  const opening = spokenWords(/^.*?[.!?…](?=\s|$)/.exec(s.beats[0]?.narration ?? "")?.[0] ?? s.beats[0]?.narration ?? "", c.language);
+  if (opening > MAX_OPENING_WORDS) out.push(`beat ${s.beats[0]!.id}: the first sentence has ${opening} spoken words; the hook must be over in ${MAX_OPENING_WORDS}`);
+  s.beats.forEach((b, i) => { if (i + 1 < s.beats.length && !/[.!?…:—]["”’')]*$/.test(b.narration)) out.push(`beat ${b.id} stops in the middle of a sentence; put the whole sentence in one beat (with cuts inside if it needs several pictures)`); });
+  const tones = new Set(s.beats.map((b) => b.delivery ?? "neutral"));
+  if (tones.size < MIN_DELIVERIES && s.beats.length >= MIN_DELIVERIES) out.push(`only ${tones.size} way${tones.size > 1 ? "s" : ""} of speaking (${[...tones].join(", ")}): set "delivery" so that at least ${MIN_DELIVERIES} are used, with the strongest contrast at the turn`);
+  const moods = s.beats.flatMap((b) => b.music ? [b.music.mood] : []);
+  if (new Set(moods.filter((m) => m !== "none")).size < 2) out.push('the music never changes: set "music" on the first beat and change its mood at least once as the story turns');
+  const loud = s.beats.map((b) => b.music && b.music.mood !== "none" ? b.music.energy : -1), peak = loud.lastIndexOf(Math.max(...loud));
+  if (peak >= 0 && peak < s.beats.length / 2) out.push(`the music is strongest at ${s.beats[peak]!.id}, in the first half: let its energy rise to the climax`);
+  if (moods.filter((m) => m === "none").length > 2) out.push('music mood "none" is only for the moment before the biggest one; remove the others');
   const holds = s.beats.filter((b) => (b.holdSeconds ?? 0) > 0);
   if (holds.length > 1 || holds.some((b) => b.holdSeconds > MAX_HOLD)) out.push(`silence in ${holds.map((b) => `${b.id} (${b.holdSeconds} s)`).join(", ")}: set "holdSeconds" to 0 everywhere except one beat, the biggest moment, with at most ${MAX_HOLD} s`);
   const { min, max } = lengthRange(c), sec = predictSeconds(store, c, s);
@@ -72,23 +83,25 @@ export function lengthProblem(store: Store, c: ChannelConfig, s: Script, seconds
 const LAYOUT = /is never in the picture|is cut off|is hidden behind|under the captions|behind the captions|written on top of each other/;
 export const isLayout = (p: string) => /^beat \d+ \(/.test(p) && LAYOUT.test(p);
 const LAYOUT_TRIES = 2;
+/** Worth a few tries but no reason to throw a script away: staging remarks, and pace that is only estimated until the voice has spoken. */
+const isSoft = (p: string) => isLayout(p) || isPace(p);
 /** The beat a problem belongs to, when redrawing that one shot can solve it. */
 const shotOf = (s: Script, p: string) => { const id = /^beat \d+ \(([^)]+)\)/.exec(p)?.[1]; return id && !p.includes("used twice") && s.beats.some((b) => b.id === id) ? id : null; };
 const Shots = z.object({ shots: z.array(z.object({ id: z.string(), scene: Script.shape.beats.element.shape.scene })) });
 
 /**
  * Solves problems within a few tries. Faults in single shots change only those shots' drawing; the rest needs the writer.
- * Invalid scripts are refused at the end, staging remarks are logged and accepted. `known` remarks were accepted before.
+ * Invalid scripts are refused at the end. Staging and estimated pace are logged and accepted; pace is measured again with the real voice. `known` remarks were accepted before.
  */
 export async function repair(store: Store, c: ChannelConfig, x: WriteContext, script: Script, problems: string[], d: StudioDeps, o: { withLength?: boolean; known?: string[] } = {}): Promise<Script> {
   const fresh = (ps: string[]) => ps.filter((p) => !o.known?.includes(p));
   let s = script, left = fresh(problems), staged = 0;
   for (let i = 0; i < MAX_REPAIRS + LAYOUT_TRIES && left.length; i++) {
-    const must = left.filter((p) => !isLayout(p));
+    const must = left.filter((p) => !isSoft(p));
     if (must.length ? i >= MAX_REPAIRS : staged >= LAYOUT_TRIES) break;
+    if (!must.length) staged++;
     const ids = [...new Set(left.map((p) => shotOf(s, p)))];
     if (ids.every((id) => id !== null)) {
-      if (!must.length) staged++;
       const r = await d.ask({ ...shotsPrompt(x, s, left.slice(0, 25), ids), schema: Shots, ...LLM });
       s = { ...s, beats: s.beats.map((b) => { const n = ids.includes(b.id) && r.shots.find((y) => y.id === b.id); return n ? { ...b, scene: n.scene } : b; }) };
     } else {
@@ -97,9 +110,9 @@ export async function repair(store: Store, c: ChannelConfig, x: WriteContext, sc
     }
     left = fresh(await problemsWith(store, c, s, d, o.withLength));
   }
-  const must = left.filter((p) => !isLayout(p));
+  const must = left.filter((p) => !isSoft(p));
   if (must.length) throw new QualityError(must.slice(0, 5));
-  if (left.length) store.log("studio", `"${s.title}" keeps ${left.length} small staging flaw${left.length > 1 ? "s" : ""}: ${left.join(" ")}`.slice(0, 600), { channelId: c.id, level: "warn" });
+  if (left.length) store.log("studio", `"${s.title}" keeps ${left.length} small staging or pace flaw${left.length > 1 ? "s" : ""} for now: ${left.join(" ")}`.slice(0, 600), { channelId: c.id, level: "warn" });
   return s;
 }
 
@@ -120,23 +133,27 @@ export async function rewrite(store: Store, c: ChannelConfig, x: WriteContext, s
   return repair(store, c, x, s, await problemsWith(store, c, s, d), d);
 }
 
-export type Draft = { script: Script; stage: "written" | "reviewed"; notes?: string[] };
+export type Draft = { script: Script; stage: "written" | "reviewed"; notes?: string[]; hook?: Chosen };
 /**
  * Write, have an independent editor tear it apart, revise, then fix technical problems.
  * `save` keeps each step so a crash does not pay for the same call twice.
  */
 export async function writeScript(store: Store, c: ChannelConfig, video: Video, d: StudioDeps, saved: Draft | undefined, save: (draft: Draft) => void): Promise<Script> {
-  const x = await writeContext(store, c, video, d);
+  let x = await writeContext(store, c, video, d);
   let draft = saved;
   if (!draft) save(draft = { stage: "written", script: tidy(await d.ask({ ...writePrompt(x), schema: Script, ...LLM }), c) });
   if (draft.stage === "written" && !draft.notes) {
     const r = await d.ask({ ...critiquePrompt(x, draft.script), schema: Notes, ...LLM });
     save(draft = { ...draft, notes: editorNotes(r) });
   }
+  if (!draft.hook) save(draft = { ...draft, hook: await chooseHook(c, x, draft.script, d) });
+  const { winner } = draft.hook!;
+  x = { ...x, hook: winner, traits: { ...x.traits, hookType: winner.type } };
   if (draft.stage === "written") {
     const technical = await problemsWith(store, c, draft.script, d);
-    if (draft.notes!.length || technical.length) draft = { ...draft, script: tidy(await d.ask({ ...revisePrompt(x, draft.script, draft.notes!, technical), schema: Script, ...LLM }), c) };
+    draft = { ...draft, script: tidy(await d.ask({ ...revisePrompt(x, draft.script, draft.notes!, technical), schema: Script, ...LLM }), c) };
     save(draft = { ...draft, stage: "reviewed" });
   }
-  return repair(store, c, x, draft.script, await problemsWith(store, c, draft.script, d), d);
+  const first = draft.script.beats[0]!, missed = opensWith(draft.script, winner.line) ? [] : [`beat ${first.id}: the narration must open with exactly these words: ${winner.line}`];
+  return repair(store, c, x, draft.script, [...missed, ...await problemsWith(store, c, draft.script, d)], d);
 }
